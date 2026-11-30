@@ -42,6 +42,7 @@ from selenium.webdriver.common.keys import Keys
 
 import config
 import siel_log
+from amzn.discount import listing_black_friday_deal
 from siel_batch import next_batch_id
 from amzn.quantity import LISTING_QUANTITY_JS, LISTING_QUANTITY_PRODUCTS, quantity_text
 
@@ -689,6 +690,10 @@ def crawl_main(driver, product: str, selectors: dict, batch_id: str,
                 break
             rec = extract_card(card, selectors,
                                collect_quantity=product in LISTING_QUANTITY_PRODUCTS)
+            if product == 'tv' and not rec.get('discount_type'):
+                deal = listing_black_friday_deal(card, rec.get('asin'))
+                if deal:
+                    rec['discount_type'] = deal
             key = listing_record_key(rec) or f'__no_key_main_{page}_{raw_pos}'
             if key in seen_keys:
                 duplicate_count += 1

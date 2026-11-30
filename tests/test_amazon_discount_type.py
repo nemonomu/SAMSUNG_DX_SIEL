@@ -35,6 +35,7 @@ class AmazonDiscountTypeParserTests(unittest.TestCase):
             'Coupon applied',
             'Flat INR 500 Off on Select Bank Cards',
             'Ends tomorrow',
+            'Black Friday Deal',
         ):
             with self.subTest(raw=raw):
                 self.assertIsNone(ITR.siel_log.parse_amzn_discount_type(raw))
@@ -64,6 +65,32 @@ class AmazonDiscountTypeMergeTests(unittest.TestCase):
                     discount_type='You pay ₹23,740 ₹1,250 off coupon applied',
                 )
                 self.assertIsNone(ITR.make_row(main, None, {})['discount_type'])
+
+    def test_amazon_tv_retail_accepts_black_friday_from_either_source(self):
+        label = 'Black Friday Deal'
+        for main_label, detail_label in ((label, None), (None, label), (label, label)):
+            with self.subTest(main_label=main_label, detail_label=detail_label):
+                main = listing(discount_type=main_label)
+                detail = {'discount_type': detail_label}
+                self.assertEqual(ITR.make_row(main, None, detail)['discount_type'], label)
+                self.assertIsNone(ITR.make_row_listing(main, None, detail)['discount_type'])
+
+    def test_black_friday_does_not_replace_an_existing_supported_discount(self):
+        main = listing(discount_type='Black Friday Deal')
+        detail = {'discount_type': 'Ends in 03:21:45'}
+        self.assertEqual(ITR.make_row(main, None, detail)['discount_type'], 'Ends in 03:21:45')
+        main = listing(discount_type='Hot deal')
+        detail = {'discount_type': 'Black Friday Deal'}
+        self.assertEqual(ITR.make_row(main, None, detail)['discount_type'], 'Hot deal')
+        self.assertEqual(ITR.make_row_listing(main, None, detail)['discount_type'], 'Hot deal')
+
+    def test_other_amazon_categories_do_not_accept_black_friday(self):
+        for product in ('hhp', 'ref', 'ldy'):
+            with self.subTest(product=product):
+                main = listing(product=product, discount_type='Black Friday Deal')
+                detail = {'discount_type': 'Black Friday Deal'}
+                self.assertIsNone(ITR.make_row(main, None, detail)['discount_type'])
+                self.assertIsNone(ITR.make_row_listing(main, None, detail)['discount_type'])
 
     def test_flipkart_discount_type_is_unchanged(self):
         main = listing(

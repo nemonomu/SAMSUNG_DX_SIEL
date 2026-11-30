@@ -498,6 +498,10 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
                 if detail_first else
                 (listing_discount or detail_discount)
             )
+            if (not discount_type and prod == 'TV' and not listing_only
+                    and siel_log.AMZN_BLACK_FRIDAY_DEAL in (
+                        primary.get('discount_type'), d.get('discount_type'))):
+                discount_type = siel_log.AMZN_BLACK_FRIDAY_DEAL
 
         available_quantity = primary.get('available_quantity_for_purchase')
         if (account or '').lower() == 'amazon' and prod.lower() in LISTING_QUANTITY_PRODUCTS:

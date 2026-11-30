@@ -31,7 +31,9 @@ class ListingQuantityRoutingTests(unittest.TestCase):
     def test_main_routes_only_target_products_to_strict_capture(self):
         for product in ('tv', 'ref', 'ldy', 'hhp'):
             driver = Mock()
-            driver.find_elements.return_value = [Mock()]
+            card = Mock()
+            card.find_elements.return_value = []
+            driver.find_elements.return_value = [card]
             captured = []
             with patch.object(LISTING, 'extract_card', return_value={'asin': 'B000000001'}) as extract, \
                     patch.object(LISTING, 'load_page', return_value=True), \
@@ -44,6 +46,7 @@ class ListingQuantityRoutingTests(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertEqual(extract.call_args.kwargs['collect_quantity'], product != 'hhp')
             self.assertEqual(captured[0]['product'], product)
+            self.assertEqual(card.find_elements.call_count, 1 if product == 'tv' else 0)
 
     def test_bsr_initial_empty_retry_and_partial_retry_keep_product_scope(self):
         for product in ('tv', 'ref', 'ldy', 'hhp'):

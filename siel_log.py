@@ -250,6 +250,9 @@ def parse_amzn_apex_price(v):
     return None
 
 
+AMZN_BLACK_FRIDAY_DEAL = 'Black Friday Deal'
+
+
 _AMZN_DISCOUNT_TYPE_EXACT = {
     'limited time offer': 'Limited Time Offer',
     'hot deal': 'Hot deal',
