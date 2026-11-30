@@ -31,7 +31,7 @@ import config
 import siel_item_mst
 import siel_log
 from amzn.quantity import LISTING_QUANTITY_PRODUCTS, quantity_text as amazon_available_quantity
-from amzn.tv_discount import BLACK_FRIDAY_DEAL, TV_BLACK_FRIDAY_FIELD
+from amzn.tv_discount import BLACK_FRIDAY_DEAL, BLACK_FRIDAY_FIELDS
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -494,14 +494,15 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
                 primary.get('discount_type'))
             detail_discount = siel_log.parse_amzn_discount_type(
                 d.get('discount_type'))
-            if prod == 'TV' and not listing_only:
+            black_friday_field = BLACK_FRIDAY_FIELDS.get(prod.lower())
+            if black_friday_field and not listing_only:
                 if redirect_use_landing and item != listing_key(primary):
                     listing_discount = None  # The listing belongs to a different ASIN.
-                elif m.get(TV_BLACK_FRIDAY_FIELD) is True:
+                elif m.get(black_friday_field) is True:
                     listing_discount = listing_discount or BLACK_FRIDAY_DEAL
                 if redirect_listing_only:
                     detail_discount = None
-                elif d.get(TV_BLACK_FRIDAY_FIELD) is True:
+                elif d.get(black_friday_field) is True:
                     detail_discount = detail_discount or BLACK_FRIDAY_DEAL
             discount_type = (
                 (detail_discount or listing_discount)

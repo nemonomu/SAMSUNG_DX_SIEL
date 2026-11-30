@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from amzn.tv_discount import TV_BLACK_FRIDAY_FIELD
+from amzn.tv_discount import BLACK_FRIDAY_FIELDS
 from test_amazon_savings import ITR, listing
 
 
@@ -66,37 +66,43 @@ class AmazonDiscountTypeMergeTests(unittest.TestCase):
                 )
                 self.assertIsNone(ITR.make_row(main, None, {})['discount_type'])
 
-    def test_amazon_tv_prefers_the_listing_then_uses_detail(self):
-        badge = {TV_BLACK_FRIDAY_FIELD: True}
-        for main, detail, expected in (
-            (badge, {'discount_type': 'Ends in 12:30:00'}, 'Black Friday Deal'),
-            ({'discount_type': 'Hot deal'}, badge, 'Hot deal'),
-            ({}, badge, 'Black Friday Deal'),
-            ({}, {}, None),
-        ):
-            with self.subTest(main=main, detail=detail):
-                row = ITR.make_row(listing(**main), None, detail)
-                self.assertEqual(row['discount_type'], expected)
+    def test_black_friday_prefers_the_listing_then_uses_detail(self):
+        for product in ('tv', 'ref', 'ldy'):
+            badge = {BLACK_FRIDAY_FIELDS[product]: True}
+            for main, detail, expected in (
+                (badge, {'discount_type': 'Ends in 12:30:00'}, 'Black Friday Deal'),
+                ({'discount_type': 'Hot deal'}, badge, 'Hot deal'),
+                ({}, badge, 'Black Friday Deal'),
+                ({}, {}, None),
+            ):
+                with self.subTest(product=product, main=main, detail=detail):
+                    row = ITR.make_row(listing(product=product, **main), None, detail)
+                    self.assertEqual(row['discount_type'], expected)
 
-    def test_black_friday_is_limited_to_amazon_tv_retail(self):
-        badge = {TV_BLACK_FRIDAY_FIELD: True}
-        self.assertIsNone(ITR.make_row_listing(listing(**badge), None, badge)['discount_type'])
-        for product in ('hhp', 'ref', 'ldy'):
+    def test_black_friday_is_limited_to_amazon_retail_for_selected_products(self):
+        for product in ('tv', 'ref', 'ldy'):
             with self.subTest(product=product):
-                row = ITR.make_row(listing(product=product, **badge), None, badge)
-                self.assertIsNone(row['discount_type'])
-        flipkart = listing(account_name='flipkart', **badge)
-        self.assertIsNone(ITR.make_row(flipkart, None, badge)['discount_type'])
+                badge = {BLACK_FRIDAY_FIELDS[product]: True}
+                amazon = listing(product=product, **badge)
+                self.assertIsNone(ITR.make_row_listing(amazon, None, badge)['discount_type'])
+                self.assertIsNone(ITR.make_row(None, amazon, {})['discount_type'])
+                flipkart = listing(product=product, account_name='flipkart', **badge)
+                self.assertIsNone(ITR.make_row(flipkart, None, badge)['discount_type'])
+
+        flags = dict.fromkeys(BLACK_FRIDAY_FIELDS.values(), True)
+        self.assertIsNone(ITR.make_row(listing(product='hhp', **flags), None, flags)['discount_type'])
 
     def test_redirect_does_not_copy_the_listing_badge_to_the_landing_asin(self):
-        main = listing(**{TV_BLACK_FRIDAY_FIELD: True})
-        detail = {
-            'redirect': True, '_redirect_use_landing': True,
-            'landing_asin': 'B000000002',
-        }
-        row = ITR.make_row(main, None, detail)
-        self.assertEqual(row['item'], 'B000000002')
-        self.assertIsNone(row['discount_type'])
+        for product in ('tv', 'ref', 'ldy'):
+            with self.subTest(product=product):
+                main = listing(product=product, **{BLACK_FRIDAY_FIELDS[product]: True})
+                detail = {
+                    'redirect': True, '_redirect_use_landing': True,
+                    'landing_asin': 'B000000002',
+                }
+                row = ITR.make_row(main, None, detail)
+                self.assertEqual(row['item'], 'B000000002')
+                self.assertIsNone(row['discount_type'])
 
     def test_flipkart_discount_type_is_unchanged(self):
         main = listing(

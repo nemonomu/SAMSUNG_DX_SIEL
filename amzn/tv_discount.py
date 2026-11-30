@@ -1,7 +1,13 @@
-"""Browser selectors for the Black Friday badge on Amazon India TV."""
+"""Black Friday badge detection for Amazon India TV, REF and LDY."""
 
-TV_BLACK_FRIDAY_FIELD = "_tv_black_friday_deal"
 BLACK_FRIDAY_DEAL = "Black Friday Deal"
+# Keep the TV field for existing JSONL files and consumers.
+TV_BLACK_FRIDAY_FIELD = "_tv_black_friday_deal"
+BLACK_FRIDAY_FIELDS = {
+    "tv": TV_BLACK_FRIDAY_FIELD,
+    "ref": "_amzn_black_friday_deal",
+    "ldy": "_amzn_black_friday_deal",
+}
 
 _VISIBLE_BLACK_FRIDAY_JS = r"""
 const isBlackFridayBadge = node => {

@@ -44,7 +44,7 @@ import config
 import siel_log
 from siel_batch import next_batch_id
 from amzn.quantity import LISTING_QUANTITY_JS, LISTING_QUANTITY_PRODUCTS, quantity_text
-from amzn.tv_discount import LISTING_BLACK_FRIDAY_JS, TV_BLACK_FRIDAY_FIELD
+from amzn.tv_discount import BLACK_FRIDAY_FIELDS, LISTING_BLACK_FRIDAY_JS
 
 # uc.Chrome.__del__ 가 GC 시점에 quit() 한 번 더 시도 → Windows OSError [WinError 6].
 # finally 에서 driver.quit() 명시 호출하므로 __del__ 은 불필요.
@@ -632,6 +632,7 @@ def crawl_main(driver, product: str, selectors: dict, batch_id: str,
               'product': product, 'stage': 'main', 'batch_id': batch_id})
         return 0
     template = MAIN_URL_TEMPLATES[product]
+    black_friday_field = BLACK_FRIDAY_FIELDS.get(product)
     rank = 0
     seen_keys = set()
     duplicate_count = 0
@@ -686,7 +687,7 @@ def crawl_main(driver, product: str, selectors: dict, batch_id: str,
                 })
                 break
         black_friday_positions = set()
-        if product == 'tv':
+        if black_friday_field:
             try:
                 black_friday_positions.update(driver.execute_script(LISTING_BLACK_FRIDAY_JS, cards) or ())
             except WebDriverException as exc:
@@ -697,8 +698,8 @@ def crawl_main(driver, product: str, selectors: dict, batch_id: str,
                 break
             rec = extract_card(card, selectors,
                                collect_quantity=product in LISTING_QUANTITY_PRODUCTS)
-            if raw_pos in black_friday_positions:
-                rec[TV_BLACK_FRIDAY_FIELD] = True
+            if black_friday_field and raw_pos in black_friday_positions:
+                rec[black_friday_field] = True
             key = listing_record_key(rec) or f'__no_key_main_{page}_{raw_pos}'
             if key in seen_keys:
                 duplicate_count += 1

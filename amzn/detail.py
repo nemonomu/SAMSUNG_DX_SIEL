@@ -40,7 +40,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 import config
 import siel_log
-from amzn.tv_discount import DETAIL_BLACK_FRIDAY_JS, TV_BLACK_FRIDAY_FIELD
+from amzn.tv_discount import BLACK_FRIDAY_FIELDS, DETAIL_BLACK_FRIDAY_JS
 from siel_batch import next_batch_id
 
 # uc.Chrome.__del__ 가 GC 시점에 quit() 한 번 더 시도 → Windows OSError [WinError 6].
@@ -703,10 +703,11 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
             rec['count_of_star_ratings'] = '0'
             if _logger:
                 _logger.info('detail no_customer_reviews: url=%s', url)
-    if product == 'tv' and not rec.get('discount_type'):
+    black_friday_field = BLACK_FRIDAY_FIELDS.get(product)
+    if black_friday_field and not rec.get('discount_type'):
         try:
             if driver.execute_script(DETAIL_BLACK_FRIDAY_JS) is True:
-                rec[TV_BLACK_FRIDAY_FIELD] = True
+                rec[black_friday_field] = True
         except WebDriverException as exc:
             if _logger:
                 _logger.warning('Black Friday detail badge scan skipped: %s', type(exc).__name__)
