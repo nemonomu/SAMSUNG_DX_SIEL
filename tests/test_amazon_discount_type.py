@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unittest
 
+from amzn.tv_discount import TV_BLACK_FRIDAY_FIELD
 from test_amazon_savings import ITR, listing
 
 
@@ -64,6 +65,38 @@ class AmazonDiscountTypeMergeTests(unittest.TestCase):
                     discount_type='You pay ₹23,740 ₹1,250 off coupon applied',
                 )
                 self.assertIsNone(ITR.make_row(main, None, {})['discount_type'])
+
+    def test_amazon_tv_prefers_the_listing_then_uses_detail(self):
+        badge = {TV_BLACK_FRIDAY_FIELD: True}
+        for main, detail, expected in (
+            (badge, {'discount_type': 'Ends in 12:30:00'}, 'Black Friday Deal'),
+            ({'discount_type': 'Hot deal'}, badge, 'Hot deal'),
+            ({}, badge, 'Black Friday Deal'),
+            ({}, {}, None),
+        ):
+            with self.subTest(main=main, detail=detail):
+                row = ITR.make_row(listing(**main), None, detail)
+                self.assertEqual(row['discount_type'], expected)
+
+    def test_black_friday_is_limited_to_amazon_tv_retail(self):
+        badge = {TV_BLACK_FRIDAY_FIELD: True}
+        self.assertIsNone(ITR.make_row_listing(listing(**badge), None, badge)['discount_type'])
+        for product in ('hhp', 'ref', 'ldy'):
+            with self.subTest(product=product):
+                row = ITR.make_row(listing(product=product, **badge), None, badge)
+                self.assertIsNone(row['discount_type'])
+        flipkart = listing(account_name='flipkart', **badge)
+        self.assertIsNone(ITR.make_row(flipkart, None, badge)['discount_type'])
+
+    def test_redirect_does_not_copy_the_listing_badge_to_the_landing_asin(self):
+        main = listing(**{TV_BLACK_FRIDAY_FIELD: True})
+        detail = {
+            'redirect': True, '_redirect_use_landing': True,
+            'landing_asin': 'B000000002',
+        }
+        row = ITR.make_row(main, None, detail)
+        self.assertEqual(row['item'], 'B000000002')
+        self.assertIsNone(row['discount_type'])
 
     def test_flipkart_discount_type_is_unchanged(self):
         main = listing(

@@ -32,6 +32,7 @@ class ListingQuantityRoutingTests(unittest.TestCase):
         for product in ('tv', 'ref', 'ldy', 'hhp'):
             driver = Mock()
             driver.find_elements.return_value = [Mock()]
+            driver.execute_script.return_value = []
             captured = []
             with patch.object(LISTING, 'extract_card', return_value={'asin': 'B000000001'}) as extract, \
                     patch.object(LISTING, 'load_page', return_value=True), \
@@ -44,6 +45,27 @@ class ListingQuantityRoutingTests(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertEqual(extract.call_args.kwargs['collect_quantity'], product != 'hhp')
             self.assertEqual(captured[0]['product'], product)
+            self.assertEqual(driver.execute_script.call_count, 1 if product == 'tv' else 0)
+
+    def test_black_friday_scan_runs_once_per_page_and_tags_only_matching_cards(self):
+        driver = Mock()
+        first_page = [Mock(), Mock()]
+        second_page = [Mock()]
+        driver.find_elements.side_effect = [first_page, second_page]
+        driver.execute_script.side_effect = [[2], []]
+        output = []
+        with patch.object(LISTING, 'extract_card', side_effect=[
+            {'asin': 'B000000001'}, {'asin': 'B000000002'}, {'asin': 'B000000003'},
+        ]), patch.object(LISTING, 'load_page', return_value=True), \
+                patch.object(LISTING, 'scroll_to_bottom'), patch.object(LISTING, 'maybe_save_html'), \
+                patch.object(LISTING.time, 'sleep'), patch.object(LISTING, 'emit', side_effect=output.append):
+            count = LISTING.crawl_main(
+                driver, 'tv', {'base_container': {'xpath': '//card'}}, 'batch', 3, 2)
+        self.assertEqual(count, 3)
+        self.assertEqual([call.args[1] for call in driver.execute_script.call_args_list],
+                         [first_page, second_page])
+        self.assertEqual([r.get(LISTING.TV_BLACK_FRIDAY_FIELD) for r in output],
+                         [None, True, None])
 
     def test_bsr_initial_empty_retry_and_partial_retry_keep_product_scope(self):
         for product in ('tv', 'ref', 'ldy', 'hhp'):
