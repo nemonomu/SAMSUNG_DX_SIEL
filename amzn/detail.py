@@ -41,6 +41,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 import config
 import siel_log
 from siel_batch import next_batch_id
+from amzn.column_evidence import rating_observation
 
 # uc.Chrome.__del__ 가 GC 시점에 quit() 한 번 더 시도 → Windows OSError [WinError 6].
 # finally 에서 driver.quit() 명시 호출하므로 __del__ 은 불필요.
@@ -683,6 +684,22 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
             rec[field] = siel_log.parse_amzn_apex_price(v)
         else:
             rec[field] = extract_single(driver, xpath)
+    if (product in {"tv", "ref", "ldy"} and not rec["redirect"]
+            and os.getenv("DX_COLUMN_EVIDENCE_DIR")):
+        try:
+            snapshot = driver.execute_script("""
+                return {
+                    url: location.href,
+                    asins: [...document.querySelectorAll('input#ASIN')].map(el => el.value),
+                    labels: [...document.querySelectorAll('#acrPopover[title]')].map(el => el.title)
+                };
+            """)
+            observation = rating_observation(url, asin, snapshot)
+            if observation:
+                rec["_column_rating_observation"] = observation
+        except WebDriverException:
+            pass
+
     # post-process: "No customer reviews" 감지 — star_rating + count_of_star_ratings
     # 둘 다 추출 실패 + review 섹션 텍스트에 sentinel → 의도적 0건임을 명시.
     # 검색 범위는 #cr-top-reviews / #reviewsMedley 한정 (FAQ/추천 위젯 false positive 회피).

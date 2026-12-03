@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +15,39 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "fpkt_api"))
 
 import siel_log  # noqa: E402
-from ops_test import build_schema_outputs, detail_from_api_response  # noqa: E402
+from main_probe import extract_products  # noqa: E402
+from ops_test import build_schema_outputs, detail_from_api_response, publish_sponsorship_evidence  # noqa: E402
+
+
+def test_column_evidence_preserves_only_the_selected_listing_card():
+    def card(item, sponsored, stage):
+        url = f"https://www.flipkart.com/product/p/example?pid={item}"
+        value = {"id": item, "baseUrl": url, "isSponsored": sponsored}
+        response = {"RESPONSE": {"slots": [{"widget": {"type": "PRODUCT_SUMMARY",
+                    "data": {"products": [{"productInfo": {"value": value}}]}}}]}}
+        row, = extract_products(response, page=2, capture_sponsorship=True)
+        return {**row, "stage": stage, "listing_page": 2, "page_position": 1,
+                "sponsorship_observed_at": "2026-06-02T12:00:00+05:30"}
+
+    main = [card("SIM1", False, "main"), card("SIM2", True, "main")]
+    bsr = [card("SIM1", True, "bsr")]
+    batch = "f_20260602_120000"
+    for product in ("TV", "REF", "LDY"):
+        rows, _, _ = build_schema_outputs(product, main, bsr, [], [], "2026-06-02T12:00:00", batch)
+        assert rows[0]["sku_status"] is None
+        rows[1]["sku_status"] = None  # A downstream omission leaves the captured marker intact.
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"DX_COLUMN_EVIDENCE_DIR": folder}):
+            publish_sponsorship_evidence(product, batch, main, bsr, rows)
+            path = Path(folder) / "SIEL" / product / "flipkart" / "2026-06-02" / f"{batch}.json"
+            before = path.read_bytes()
+            doc = json.loads(before)
+            assert doc["batch_id"] == batch
+            observation, = doc["observations"]
+            assert (observation["item"], observation["value"], observation["product_url"]) == (
+                "SIM2", "Sponsored", rows[1]["product_url"])
+            assert '"isSponsored": true' in observation["quote"]
+            publish_sponsorship_evidence(product, batch, main, bsr, rows)
+            assert path.read_bytes() == before
 
 
 def load_insert_module():

@@ -223,7 +223,8 @@ def product_url(action: dict[str, Any], value: dict[str, Any]) -> str | None:
     return url
 
 
-def extract_products(response: dict[str, Any], page: int | None = None, page_size: int = 24) -> list[dict[str, Any]]:
+def extract_products(response: dict[str, Any], page: int | None = None, page_size: int = 24,
+                     *, capture_sponsorship: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     slots = (response.get("RESPONSE") or {}).get("slots") or []
     offset = ((page - 1) * page_size) if page else 0
@@ -270,6 +271,16 @@ def extract_products(response: dict[str, Any], page: int | None = None, page_siz
                     ),
                 }
             )
+            if capture_sponsorship:
+                # Preserve a literal seller marker from this card, before page or product merging.
+                label = next((text.strip() for text in iter_texts(product)
+                              if text.strip().lower() == "sponsored"), None)
+                if label:
+                    rows[-1]["sponsorship_source"] = label
+                else:
+                    flag = next((key for key in ("isSponsored", "sponsored") if value.get(key) is True), None)
+                    if flag:
+                        rows[-1]["sponsorship_source"] = json.dumps({flag: True})
     return rows
 
 

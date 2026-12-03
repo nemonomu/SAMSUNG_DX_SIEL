@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -321,6 +322,13 @@ def _auto_insert(jsonl_path: str | None) -> dict | None:
         'inserted_total': None,
         'run_log_path': _run_log_path,
     }
+    evidence_root = os.getenv("DX_COLUMN_EVIDENCE_DIR")
+    evidence_digest = None
+    if evidence_root:
+        try:
+            evidence_digest = hashlib.sha256(Path(jsonl_path).read_bytes()).hexdigest()
+        except OSError as error:
+            _run_log(f"column evidence source unreadable: {type(error).__name__}", "WARNING")
     try:
         proc = subprocess.run(
             [sys.executable, insert_script, jsonl_path, '999999'],
@@ -365,6 +373,13 @@ def _auto_insert(jsonl_path: str | None) -> dict | None:
         print(f'[run.py] auto INSERT failed: {type(e).__name__}: {e}', file=sys.stderr)
         summary['message'] = f'{type(e).__name__}: {e}'
         _run_log(f'auto INSERT exception: {summary["message"]}', 'ERROR')
+    if evidence_digest and summary["returncode"] == 0 and summary["inserted_total"] is not None:
+        try:
+            from amzn.column_evidence import publish_committed_batch
+            import insert_test_retail_com as importer
+            publish_committed_batch(jsonl_path, summary, evidence_digest, evidence_root, importer)
+        except (ImportError, OSError, TypeError, ValueError, KeyError) as error:
+            _run_log(f"column evidence export unavailable: {type(error).__name__}", "WARNING")
     return summary
 
 

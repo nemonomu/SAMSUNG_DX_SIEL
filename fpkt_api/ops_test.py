@@ -26,6 +26,7 @@ import urllib.request
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -363,7 +364,8 @@ def listing_until(
             )
             break
         previous_response = response
-        products = list(extract_products(response, page=page))
+        captured_at = datetime.now().astimezone().isoformat() if os.getenv("DX_COLUMN_EVIDENCE_DIR") else None
+        products = list(extract_products(response, page=page, capture_sponsorship=bool(captured_at)))
         for index, row in enumerate(products, start=1):
             row["rank"] = len(raw_rows) + index
             row["listing_page"] = page
@@ -418,6 +420,8 @@ def listing_until(
             raw["stage"] = stage
             raw["duplicate"] = bool(key in seen)
             raw["crawl_datetime"] = crawl_ts()
+            if raw.get("sponsorship_source"):
+                raw["sponsorship_observed_at"] = captured_at
             raw_rows.append(raw)
             if key in seen:
                 continue
@@ -1828,6 +1832,48 @@ def key_for_row(row: dict[str, Any]) -> str | None:
     return row_url_pid(row) or row.get("fsn") or row.get("item") or row.get("product_id") or row.get("product_url")
 
 
+def publish_sponsorship_evidence(product, batch_id, main_rows, bsr_rows, retail_rows):
+    root = os.getenv("DX_COLUMN_EVIDENCE_DIR")
+    if not root or product.upper() not in {"TV", "REF", "LDY"} or not re.fullmatch(r"f_\d{8}_\d{6}", batch_id):
+        return
+    selected = {key_for_row(row): row for row in bsr_rows}
+    selected.update({key_for_row(row): row for row in main_rows})
+    observations = {}
+    for stored in retail_rows:
+        item, url = stored["item"], stored["product_url"]
+        source = selected.get(item)
+        if (not item or not url or not source or source.get("product_url") != url
+                or not source.get("sponsorship_source") or not source.get("sponsorship_observed_at")):
+            continue
+        day = datetime.fromisoformat(stored["crawl_datetime"]).date().isoformat()
+        observations.setdefault(day, []).append({
+            "stage": "listing_before_selection", "field": "sku_status", "item": item, "product_url": url,
+            "value": "Sponsored", "observed_at": source["sponsorship_observed_at"],
+            "quote": f'{source["stage"]} page {source["listing_page"]} card {source["page_position"]}: '
+                     f'{source["sponsorship_source"]}',
+        })
+    for day, rows in observations.items():
+        folder = Path(root) / "SIEL" / product.upper() / "flipkart" / day
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{batch_id}.json"
+        payload = json.dumps({"country": "SIEL", "product": product.upper(), "retailer": "Flipkart",
+                              "data_date": day, "batch_id": batch_id, "observations": rows},
+                             ensure_ascii=False, sort_keys=True).encode("utf-8")
+        pending = None
+        try:
+            with NamedTemporaryFile(dir=folder, delete=False) as stream:
+                pending = Path(stream.name)
+                stream.write(payload)
+            try:
+                os.link(pending, path)
+            except FileExistsError:
+                if path.read_bytes() != payload:
+                    raise
+        finally:
+            if pending is not None:
+                pending.unlink(missing_ok=True)
+
+
 def build_schema_outputs(
     product: str,
     main_rows: list[dict[str, Any]],
@@ -2706,6 +2752,11 @@ def run(args: argparse.Namespace) -> tuple[Path, list[str], int]:
                     lines.append(f"[db_insert] result unknown retail={inserted_retail}/{expected_retail} list={inserted_list}/{expected_list}; check DB before retrying")
                     db_status = "result unknown: check DB before retrying"
                     exit_code = 1 if args.db_dry_run else DB_RESULT_UNKNOWN_EXIT_CODE
+    if db_status == "OK" and args.real_batch_id and args.insert_max_n == 0:
+        try:
+            publish_sponsorship_evidence(args.product, batch_id, main_final, bsr_final, retail_rows)
+        except (OSError, ValueError) as error:
+            lines.append(f"[column_evidence] publish failed: {type(error).__name__}")
     lines.append("")
 
     lines.append(
