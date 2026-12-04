@@ -23,6 +23,8 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from collection_receipt import collection_attempt
+
 _IST = timezone(timedelta(hours=5, minutes=30))
 _FPKT_PID_RE = re.compile(r'[?&]pid=([A-Z0-9]+)')
 _results_path = None
@@ -34,6 +36,7 @@ _bsr_cache: dict = {}
 _db_conn = None
 _db_cursor = None
 _streaming_enabled = False
+_committed_rows = None
 # 8 운영 테이블 SQL (5/10 사용자 룰) — product 별 retail_com + product_list
 _retail_sqls: dict = {}
 _list_sqls: dict = {}
@@ -151,6 +154,8 @@ def _stream_insert(detail_rec: dict) -> None:
                     print(f'[run.py] streaming mst upsert failed: {type(mst_e).__name__}: {mst_e}',
                           file=sys.stderr)
         _db_conn.commit()
+        if _committed_rows is not None and row_full and not detail_rec.get("_error"):
+            _committed_rows[key] = row_full
     except Exception as e:
         try:
             _db_conn.rollback()
@@ -439,10 +444,26 @@ def run_detail(driver, product: str, urls: list, sleep_s: float,
 def _run_one_product(driver, product: str, args):
     """단일 product 의 main/bsr/detail 처리 — driver 공유, cache reset, jsonl/INSERT 별개.
     detail loop 가 주기 적 driver 재시작 시 새 driver 인스턴스 반환 — main 이 받아 다음 product 에 사용."""
+    full = (set(args.stages) == {"main", "bsr", "detail"} and _streaming_enabled
+            and args.max_detail is None and args.max_rank in (None, 300)
+            and args.max_rank_main in (None, 300) and args.max_rank_bsr in (None, 100)
+            and args.max_pages == 30)
+    kst = timezone(timedelta(hours=9))
+    global _committed_rows
+    with collection_attempt("SIEL", product, "Flipkart", datetime.now(kst).date(), enabled=full) as attempt:
+        _committed_rows = {} if attempt.root else None
+        try:
+            return _collect_product(driver, product, args, attempt)
+        finally:
+            _committed_rows = None
+
+
+def _collect_product(driver, product, args, attempt):
     _reset_caches()
     _setup_results(product)
     captured: list = []
     seen = set()
+    visited = 0
     try:
         for stage in args.stages:
             if stage in ('main', 'bsr'):
@@ -470,11 +491,30 @@ def _run_one_product(driver, product: str, args):
                     continue
                 print(f'[run] product={product} stage=detail processing={len(use_urls)} (dedupe 후)',
                       file=sys.stderr)
-                _n, driver = run_detail(driver, product, use_urls, args.detail_sleep,
-                                        args.headless, restart_every=30)
+                visited, driver = run_detail(driver, product, use_urls, args.detail_sleep,
+                                            args.headless, restart_every=30)
+        if (_committed_rows and set(_committed_rows) == seen and visited == len(seen)
+                and len(_main_cache) >= 300 and len(_bsr_cache) >= 100):
+            _record_streaming_completion(product, attempt)
     finally:
         _close_results()
     return driver
+
+
+def _record_streaming_completion(product, attempt):
+    from insert_test_retail_com import committed_scope_counts
+
+    # Legacy MAIN and BSR use separate batch IDs. The monitor reads the latest
+    # MAIN batch, so reconcile that batch after all targets (including BSR-only)
+    # have acknowledged commits. Keep both of the existing batch IDs intact.
+    main_batches = {row["batch_id"] for row in _committed_rows.values() if row.get("page_type") == "main"}
+    if len(main_batches) != 1:
+        return
+    batch_id = next(iter(main_batches))
+    rows = [row for row in _committed_rows.values() if row.get("batch_id") == batch_id]
+    committed = committed_scope_counts(_db_conn, f"dx_siel_{product}_retail_com", rows)
+    if committed:
+        attempt.committed(*committed)
 
 
 def main() -> int:

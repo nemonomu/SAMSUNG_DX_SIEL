@@ -23,7 +23,7 @@ import sys
 import time
 import traceback
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -53,6 +53,7 @@ from phase_probe import (
     review_rows_from_response,
     split_curl_commands,
 )
+from collection_receipt import collection_attempt
 from siel_batch import next_batch_id
 import siel_log
 
@@ -2323,6 +2324,19 @@ def summarize_listing(stage: str, raw: list[dict[str, Any]], final: list[dict[st
 
 
 def run(args: argparse.Namespace) -> tuple[Path, list[str], int]:
+    run_dt = now_crawl()
+    batch_id = schema_batch_id(run_dt, args.real_batch_id)
+    dry_run = os.getenv("SIEL_INSERT_DRY_RUN", "").strip().lower() in {"1", "true", "yes", "y"}
+    full = (not dry_run and args.db_insert and not args.db_dry_run and args.real_batch_id
+            and not args.insert_max_n and not args.max_detail and not args.allow_qa_insert
+            and not args.query and args.main_target == 300 and args.bsr_target == 100)
+    kst = timezone(timedelta(hours=9))
+    with collection_attempt("SIEL", args.product, "Flipkart", datetime.now(kst).date(),
+                            batch_id, enabled=full) as attempt:
+        return _run(args, run_dt, batch_id, attempt)
+
+
+def _run(args, run_dt, batch_id, attempt):
     args._db_insert_started = False
     args._db_pending_to_clear = None
     if args.insecure:
@@ -2330,9 +2344,7 @@ def run(args: argparse.Namespace) -> tuple[Path, list[str], int]:
     query = args.query or PRODUCT_QUERY[args.product]
     out_dir = args.out_dir or output_dir(args.product)
     out_dir.mkdir(parents=True, exist_ok=True)
-    run_dt = now_crawl()
     crawl_dt = run_dt.strftime("%Y-%m-%d %H:%M:%S")
-    batch_id = schema_batch_id(run_dt, args.real_batch_id)
     exit_code = 0
     db_status = "not requested"
     retail_db_ok: bool | None = None
@@ -2753,6 +2765,7 @@ def run(args: argparse.Namespace) -> tuple[Path, list[str], int]:
                     db_status = "result unknown: check DB before retrying"
                     exit_code = 1 if args.db_dry_run else DB_RESULT_UNKNOWN_EXIT_CODE
     if db_status == "OK" and args.real_batch_id and args.insert_max_n == 0:
+        attempt.committed_output(insert_lines, expected_count=len(retail_rows))
         try:
             publish_sponsorship_evidence(args.product, batch_id, main_final, bsr_final, retail_rows)
         except (OSError, ValueError) as error:

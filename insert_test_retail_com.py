@@ -588,6 +588,40 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
     return rows
 
 
+def committed_scope_counts(conn, table, rows):
+    if not rows:
+        return
+    scopes = {(row.get("account_name"), row.get("batch_id")) for row in rows}
+    if len(scopes) != 1:
+        return
+    retailer, batch = next(iter(scopes))
+    if not retailer or not batch:
+        return
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(f"""
+                SELECT (crawl_datetime AT TIME ZONE 'Asia/Seoul')::date,
+                       COUNT(*), COUNT(main_rank), COUNT(bsr_rank)
+                FROM {table}
+                WHERE account_name = %s AND batch_id = %s
+                  AND LOWER(BTRIM(page_type)) IN ('main', 'bsr')
+                GROUP BY 1
+                """, (retailer, batch))
+            records = cursor.fetchall()
+        if len(records) == 1:
+            day, count, main, bsr = records[0]
+            if day is not None and count == len(rows):
+                return str(day), batch, count, main, bsr
+    except Exception as exc:
+        print(f"[dx_receipt_commit] lookup failed: {type(exc).__name__}", file=sys.stderr)
+    finally:
+        # Only the optional readback is open after the collection transaction committed.
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print('usage: python insert_test_retail_com.py <jsonl_path> [max_n=10|0=unlimited] [--dry-run]', file=sys.stderr)
@@ -744,6 +778,10 @@ def main() -> int:
                 conn.rollback()
             else:
                 conn.commit()
+                if os.getenv("DX_DDAY_RECEIPTS_DIR") and max_n in (0, 999999):
+                    committed = committed_scope_counts(conn, table_retail, rows_full_prod)
+                    if committed:
+                        print("[dx_receipt_commit] " + json.dumps(committed), file=sys.stderr)
             mst_log = f'mst={mst_upserted}' if not mst_err else f'mst=FAIL ({mst_err})'
             fb_log = f'mst_fb={mst_filled}' if not mst_fb_err else f'mst_fb=FAIL ({mst_fb_err})'
             print(f'[insert] OK: {prod_lower} retail={len(rows_full_prod)} list={len(rows_listing_prod)} {fb_log} {mst_log}',

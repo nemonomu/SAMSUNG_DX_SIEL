@@ -16,11 +16,14 @@ import sys
 import time
 import traceback
 from datetime import datetime, timezone, timedelta
+
 from pathlib import Path
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+
+from collection_receipt import collection_attempt
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _results_path = None
@@ -33,6 +36,8 @@ _bsr_cache: dict = {}
 _db_conn = None
 _db_cursor = None
 _streaming_enabled = False
+_proven_detail_keys = None
+_committed_rows = None
 # 8 운영 테이블 SQL (5/10 사용자 룰) — product 별 retail_com + product_list
 _retail_sqls: dict = {}
 _list_sqls: dict = {}
@@ -193,6 +198,8 @@ def _stream_insert(detail_rec: dict) -> None:
                           file=sys.stderr)
                     _run_log(f'streaming mst upsert failed: {type(mst_e).__name__}: {mst_e}', 'WARNING')
         _db_conn.commit()
+        if _committed_rows is not None and row_full:
+            _committed_rows[key] = row_full
     except Exception as e:
         try:
             _db_conn.rollback()
@@ -304,7 +311,7 @@ def _append_results_record(jsonl_path: str | None, rec: dict) -> None:
         pass
 
 
-def _auto_insert(jsonl_path: str | None) -> dict | None:
+def _auto_insert(jsonl_path: str | None, *, attempt=None, expected_count=None) -> dict | None:
     """Run batch INSERT after crawling has finished and the JSONL file is closed."""
     insert_script = os.path.join(_ROOT, 'insert_test_retail_com.py')
     if not (jsonl_path and os.path.exists(jsonl_path)
@@ -346,6 +353,8 @@ def _auto_insert(jsonl_path: str | None) -> dict | None:
                     print(line, file=sys.stderr)
                     _run_log(f'auto INSERT output: {line}')
         combined = (proc.stdout or '') + '\n' + (proc.stderr or '')
+        if attempt and proc.returncode == 0:
+            attempt.committed_output(combined.splitlines(), expected_count=expected_count)
         import re as _re
         m = _re.search(r'\[insert\] merge: (\d+) rows \(full\) / (\d+) rows', combined)
         if m:
@@ -466,8 +475,13 @@ def _make_dual(orig_emit):
             _main_cache.setdefault(key, rec)
         elif stage == 'bsr':
             _bsr_cache.setdefault(key, rec)
-        elif stage == 'detail' and _streaming_enabled:
-            _stream_insert(rec)
+        elif stage == 'detail':
+            if (_proven_detail_keys is not None and not rec.get("_error")
+                    and (not rec.get("_detail_skip") or
+                         (rec["_detail_skip"] == "asin_mismatch" and rec.get("redirect") is True))):
+                _proven_detail_keys.add(key)
+            if _streaming_enabled:
+                _stream_insert(rec)
     return dual
 
 
@@ -746,13 +760,33 @@ def _send_product_email_report(product: str, jsonl_path: str | None) -> None:
 
 def _run_one_product(driver, product: str, args):
     """단일 product 의 main/bsr/detail 처리 — driver 공유, cache reset, jsonl/INSERT 별개."""
+    global _proven_detail_keys, _committed_rows
+    product_batch_id = L.make_batch_id('run', product)
+    dry_run = os.getenv("SIEL_INSERT_DRY_RUN", "").strip().lower() in {"1", "true", "yes", "y"}
+    full = (not dry_run and set(args.stages) == {"main", "bsr", "detail"} and not args.no_auto_insert
+            and args.max_detail is None and args.max_rank == 300
+            and args.bsr_max_rank == 100 and args.max_pages == 30)
+    kst = timezone(timedelta(hours=9))
+    with collection_attempt("SIEL", product, "Amazon", datetime.now(kst).date(),
+                            product_batch_id, enabled=full) as attempt:
+        _proven_detail_keys = set() if attempt.root else None
+        _committed_rows = {} if attempt.root and args.streaming_insert else None
+        try:
+            return _collect_product(driver, product, args, product_batch_id, attempt)
+        finally:
+            _proven_detail_keys = None
+            _committed_rows = None
+
+
+def _collect_product(driver, product, args, product_batch_id, attempt):
     _reset_caches()
     _setup_results(product)
     _run_log(f'product={product} start stages={args.stages}')
-    product_batch_id = L.make_batch_id('run', product)
     captured: list = []
     seen = set()
     fatal_run_error = False
+    expected_count = None
+    main_complete = False
     active_driver = driver
     try:
         for stage in args.stages:
@@ -794,6 +828,8 @@ def _run_one_product(driver, product: str, args):
                         active_driver = _make_driver_tracked(args.headless)
                     urls = run_listing_capture(active_driver, product, stage,
                                                stage_max, args.max_pages)
+                if stage == 'main':
+                    main_complete = len(urls) >= args.max_rank
                 added = 0
                 for u in urls:
                     key = D.asin_from_url(u or '') or _url_key(u)
@@ -822,7 +858,16 @@ def _run_one_product(driver, product: str, args):
                 print(f'[run] product={product} stage=detail processing={len(use_urls)}',
                       file=sys.stderr)
                 _run_log(f'stage=detail product={product} processing={len(use_urls)}')
-                run_detail(active_driver, product, use_urls, args.detail_sleep, product_batch_id)
+                read = run_detail(active_driver, product, use_urls, args.detail_sleep, product_batch_id)
+                if read == len(use_urls):
+                    expected_count = read
+        if (attempt.root and main_complete and expected_count and _proven_detail_keys == seen
+                and _committed_rows is not None and set(_committed_rows) == seen):
+            from insert_test_retail_com import committed_scope_counts
+
+            counts = committed_scope_counts(_db_conn, f"dx_siel_{product}_retail_com", list(_committed_rows.values()))
+            if counts and counts[1] == product_batch_id:
+                attempt.committed(*counts)
     except Exception as exc:
         fatal_run_error = True
         _run_log(f'product={product} failed: {type(exc).__name__}: {exc}', 'ERROR')
@@ -847,7 +892,9 @@ def _run_one_product(driver, product: str, args):
         if fatal_run_error:
             _run_log(f'auto_insert skipped product={product} because product run failed', 'ERROR')
         elif not getattr(args, 'no_auto_insert', False) and not getattr(args, 'streaming_insert', False):
-            insert_summary = _auto_insert(results_path_snapshot)
+            receipt = ({'attempt': attempt, 'expected_count': expected_count}
+                       if attempt.root and main_complete and expected_count and _proven_detail_keys == seen else {})
+            insert_summary = _auto_insert(results_path_snapshot, **receipt)
             if insert_summary:
                 _append_results_record(results_path_snapshot, insert_summary)
         if getattr(args, 'email_report', False):
