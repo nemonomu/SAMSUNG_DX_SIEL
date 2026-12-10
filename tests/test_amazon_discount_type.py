@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unittest
 
+from amzn.tv_discount import BLACK_FRIDAY_FIELDS
 from test_amazon_savings import ITR, listing
 
 
@@ -64,6 +65,44 @@ class AmazonDiscountTypeMergeTests(unittest.TestCase):
                     discount_type='You pay ₹23,740 ₹1,250 off coupon applied',
                 )
                 self.assertIsNone(ITR.make_row(main, None, {})['discount_type'])
+
+    def test_black_friday_prefers_the_listing_then_uses_detail(self):
+        for product in ('tv', 'ref', 'ldy'):
+            badge = {BLACK_FRIDAY_FIELDS[product]: True}
+            for main, detail, expected in (
+                (badge, {'discount_type': 'Ends in 12:30:00'}, 'Black Friday Deal'),
+                ({'discount_type': 'Hot deal'}, badge, 'Hot deal'),
+                ({}, badge, 'Black Friday Deal'),
+                ({}, {}, None),
+            ):
+                with self.subTest(product=product, main=main, detail=detail):
+                    row = ITR.make_row(listing(product=product, **main), None, detail)
+                    self.assertEqual(row['discount_type'], expected)
+
+    def test_black_friday_is_limited_to_amazon_retail_for_selected_products(self):
+        for product in ('tv', 'ref', 'ldy'):
+            with self.subTest(product=product):
+                badge = {BLACK_FRIDAY_FIELDS[product]: True}
+                amazon = listing(product=product, **badge)
+                self.assertIsNone(ITR.make_row_listing(amazon, None, badge)['discount_type'])
+                self.assertIsNone(ITR.make_row(None, amazon, {})['discount_type'])
+                flipkart = listing(product=product, account_name='flipkart', **badge)
+                self.assertIsNone(ITR.make_row(flipkart, None, badge)['discount_type'])
+
+        flags = dict.fromkeys(BLACK_FRIDAY_FIELDS.values(), True)
+        self.assertIsNone(ITR.make_row(listing(product='hhp', **flags), None, flags)['discount_type'])
+
+    def test_redirect_does_not_copy_the_listing_badge_to_the_landing_asin(self):
+        for product in ('tv', 'ref', 'ldy'):
+            with self.subTest(product=product):
+                main = listing(product=product, **{BLACK_FRIDAY_FIELDS[product]: True})
+                detail = {
+                    'redirect': True, '_redirect_use_landing': True,
+                    'landing_asin': 'B000000002',
+                }
+                row = ITR.make_row(main, None, detail)
+                self.assertEqual(row['item'], 'B000000002')
+                self.assertIsNone(row['discount_type'])
 
     def test_flipkart_discount_type_is_unchanged(self):
         main = listing(
