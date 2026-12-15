@@ -40,6 +40,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 import config
 import siel_log
+from amzn.tv_discount import BLACK_FRIDAY_FIELDS, DETAIL_BLACK_FRIDAY_JS
 from siel_batch import next_batch_id
 from amzn.column_evidence import rating_observation
 
@@ -726,6 +727,14 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
             rec['count_of_star_ratings'] = '0'
             if _logger:
                 _logger.info('detail no_customer_reviews: url=%s', url)
+    black_friday_field = BLACK_FRIDAY_FIELDS.get(product)
+    if black_friday_field and not rec.get('discount_type'):
+        try:
+            if driver.execute_script(DETAIL_BLACK_FRIDAY_JS) is True:
+                rec[black_friday_field] = True
+        except WebDriverException as exc:
+            if _logger:
+                _logger.warning('Black Friday detail badge scan skipped: %s', type(exc).__name__)
     if (not _continue_retry
             and _detail_payload_empty(rec, selectors)
             and _is_continue_shopping_page(driver)):
