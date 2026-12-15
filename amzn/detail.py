@@ -313,6 +313,12 @@ def extract_attr(driver, xpath: str, attr: str):
         return None
 
 
+def extract_product_star_rating(driver):
+    label = extract_attr(driver, '//*[@id="averageCustomerReviews"]//*[@id="acrPopover"]', 'title')
+    match = re.fullmatch(r'\s*([0-5](?:\.\d+)?)\s+out of 5 stars\s*', label or '', re.I)
+    return match.group(1) if match and 0 < float(match.group(1)) <= 5 else None
+
+
 def extract_text_or_value(driver, xpath: str):
     """element 가 input/option 이면 value, 아니면 visible text. 빈문자열 → None."""
     try:
@@ -629,7 +635,8 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
         elif field == 'product_url':
             rec[field] = extract_attr(driver, xpath, 'href')
         elif field == 'star_rating':
-            rec[field] = siel_log.parse_star_rating(extract_single(driver, xpath))
+            rec[field] = (extract_product_star_rating(driver)
+                          or siel_log.parse_star_rating(extract_single(driver, xpath)))
         elif field == 'count_of_star_ratings':
             rec[field] = siel_log.parse_count_of_ratings(extract_single(driver, xpath))
         elif field == 'model_year':
