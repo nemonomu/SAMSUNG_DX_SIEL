@@ -36,6 +36,9 @@ class Driver:
     def get(self, url):
         self.current_url = url
 
+    def execute_script(self, script, *args):
+        return False
+
     def find_element(self, by, selector):
         nodes = self.tree.xpath('//*[@id=$id]' if by == 'id' else selector, id=selector)
         if not nodes:
