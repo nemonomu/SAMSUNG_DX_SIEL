@@ -18,7 +18,7 @@ import os
 import re
 import sys
 import traceback
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
 from decimal import Decimal, localcontext
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +33,27 @@ import siel_log
 from amzn.quantity import LISTING_QUANTITY_PRODUCTS, quantity_text as amazon_available_quantity
 from amzn.tv_discount import BLACK_FRIDAY_DEAL, BLACK_FRIDAY_FIELDS
 
-IST = timezone(timedelta(hours=5, minutes=30))
+
+def result_db_config(base: dict, *, india_time: bool) -> dict:
+    """Interpret offset-free India crawl timestamps in the writer session only."""
+    cfg = dict(base)
+    cfg.setdefault('database', 'postgres')
+    cfg.setdefault('client_encoding', 'utf8')
+    if india_time:
+        # Connection options survive transaction rollback, including streaming retries.
+        options = str(cfg.get('options') or '').strip()
+        cfg['options'] = f'{options} -c timezone=Asia/Kolkata'.strip()
+    return cfg
+
+
+def uses_india_time(record: dict) -> bool:
+    account = (record.get('account_name') or '').lower()
+    if account != 'flipkart':
+        return account == 'amazon'
+    if '_crawl_timezone' in record:
+        return record['_crawl_timezone'] == 'Asia/Kolkata'
+    # Older Flipkart API JSONL has this marker. Selenium records don't.
+    return record.get('_preserve_listing_rank') is True
 
 
 def env_int(name: str, default: int, minimum: int = 0) -> int:
@@ -720,9 +740,12 @@ def main() -> int:
         print('[insert] no rows to insert', file=sys.stderr)
         return 1
 
-    cfg = dict(config.DB_CONFIG)
-    cfg.setdefault('database', 'postgres')
-    cfg.setdefault('client_encoding', 'utf8')
+    time_modes = {uses_india_time(entry['main'] or entry['bsr'])
+                  for entry in listing_by_url.values()}
+    if len(time_modes) != 1:
+        print('[insert] mixed crawl time zones in one JSONL file', file=sys.stderr)
+        return 2
+    cfg = result_db_config(config.DB_CONFIG, india_time=time_modes.pop())
     lock_timeout_ms, statement_timeout_ms = apply_pg_timeouts(cfg)
     print(
         f'[insert] db_timeouts lock_timeout_ms={lock_timeout_ms} '

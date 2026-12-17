@@ -14,8 +14,8 @@ Samsung India (SIEL) retail.com 크롤러. **4 제품군 × 2 사이트 = 8 조�
 - **드라이버**: `undetected_chromedriver` (anti-bot 우회)
 - **xpath**: `dx_siel_xpath_selectors` 테이블에서 DB 로드 (코드 하드코딩 X)
 - **출력**: stdout JSONL — 사용자 orchestrator 가 받아서 결과 DB INSERT
-- **시각**: 모든 batch_id / crawl_datetime 인도 IST (Asia/Kolkata, UTC+5:30) 기준
-- **배치**: AWS (Amazon 크롤러) + GCP (Flipkart 크롤러) 인스턴스에서 Windows Task Scheduler 가 주기 실행
+- Amazon과 Flipkart API의 배치 ID 및 수집 시각은 인도 시간(IST, UTC+05:30)을 사용한다.
+- Windows 작업 스케줄러용 배치 파일과 Flipkart API 전용 Linux 실행 스크립트는 `schedule/`에 있다.
 
 ## 폴더
 
@@ -78,7 +78,44 @@ CREATE TABLE dx_siel_xpath_selectors (
 `dx_siel_{account_name}_{product}_{stage}` — 24 개 (2 × 4 × 3). 통합 = `dx_siel_retail_com`.
 
 **필수 공통 컬럼**: `account_name`, `crawl_datetime`, `batch_id`.
-**`batch_id` 형식**: `YYYYMMDDHHMMSS_{account}_{product}_{stage}` (IST 기준).
+Amazon과 Flipkart API의 운영 배치 ID는 각각 `a_YYYYMMDD_HHMMSS`, `f_YYYYMMDD_HHMMSS`다.
+수집 파일에는 인도 시각을 `YYYY-MM-DD HH:MM:SS` 형식으로 기록한다. 해당 작업의 PostgreSQL 적재 연결에서만
+`TimeZone=Asia/Kolkata`를 지정한다. Amazon의 즉시 저장과 두 수집기의 일괄 저장에 모두 적용한다.
+기존 행과 DDL은 변경하지 않는다. 저장한 시각을 인도 기준으로 확인하려면
+`crawl_datetime AT TIME ZONE 'Asia/Kolkata'`를 조회한다. 모니터링은 기존 한국 날짜 기준이므로
+인도 20:30부터 한국에서는 다음 날로 집계된다.
+
+## Flipkart API Linux 실행
+
+저장소 루트의 `.venv/bin/python`과 Linux의 Bash, flock을 사용한다. 기본 입력 경로는 저장소와 같은 상위
+디렉터리에 있는 `siel_logs/api`다. 다른 위치는 `FPKT_API_DIR`로 지정한다. 목록용 `main_har.txt`
+또는 `main_page2_page1_har.txt`, 상세용 `detail_curl.txt`, 리뷰용 `review_curl.txt`를 준비한다.
+DB 사용 시 저장소 루트의 `config.py`에 `DB_CONFIG`가 필요하다. Linux 스크립트는 이메일을 보내지 않는다.
+
+```bash
+# 환경 점검만 수행한다. 인자를 생략해도 check로 동작한다.
+bash schedule/fpkt_api_run_all.sh check
+
+# TV만 수집해 파일로 저장한다.
+FPKT_MAIN_TARGET=25 FPKT_BSR_TARGET=25 bash schedule/fpkt_api_run_tv.sh no-db
+
+# 4개 품목을 소량 수집하고 DB 적재 후 롤백한다.
+FPKT_MAIN_TARGET=25 FPKT_BSR_TARGET=25 bash schedule/fpkt_api_run_all.sh dry-run
+
+# 실제 운영 적재. TV, HHP, REF, LDY 순서로 실행한다.
+bash schedule/fpkt_api_run_all.sh insert
+```
+
+- 개별 실행 파일은 `fpkt_api_run_tv.sh`, `fpkt_api_run_hhp.sh`, `fpkt_api_run_ref.sh`, `fpkt_api_run_ldy.sh`다.
+  기본값은 MAIN 300개, BSR 100개, 전체 상세, 상품당 리뷰 최대 20건이다.
+- `check`는 Python과 Chromium을 오프라인으로 확인한다. 그 외 모드는 먼저 `git pull --ff-only`를 시도한다.
+  인증이나 업데이트가 실패하면 로컬 버전을 사용한다. 자동 갱신을 끄려면 `FPKT_SKIP_GIT_PULL=1`을 지정한다.
+- 같은 저장소에서 실행 중인 작업이 있으면 종료 코드 3을 반환한다. 다른 서버의 작업과는 잠금을 공유하지 않는다.
+  운영 전환 시 기존 Windows 스케줄과 중복 실행되지 않게 한다.
+- 일반 실패는 마지막에 한 번 재시도한다. 진단 중지(86)와 DB 결과 미확인(87)은 자동 재시도하지 않는다.
+  87이면 두 테이블의 배치 기록을 확인하기 전까지 `fpkt_api/.db_pending_*.json`을 보존한다.
+- 로그는 `fpkt_api/test_output/ops_all_*/`에 남긴다. 기본 보관 기간은 3일이며 미확인 DB 결과가 있으면 정리를 건너뛴다.
+  cron에서는 스크립트 절대 경로와 `insert`를 명시하고 메일을 끄려면 해당 작업의 `MAILTO=""`를 설정한다.
 
 ## 실행
 
