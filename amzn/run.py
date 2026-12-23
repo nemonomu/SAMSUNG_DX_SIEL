@@ -107,9 +107,7 @@ def _setup_db():
         sys.path.insert(0, _ROOT)
         import config
         import insert_test_retail_com as ITR
-        cfg = dict(config.DB_CONFIG)
-        cfg.setdefault('database', 'postgres')
-        cfg.setdefault('client_encoding', 'utf8')
+        cfg = ITR.result_db_config(config.DB_CONFIG, india_time=True)
         _db_conn = psycopg2.connect(**cfg)
         _db_cursor = _db_conn.cursor()
         # retail_com — product 별 컬럼 분기 (5/10 사용자 룰)

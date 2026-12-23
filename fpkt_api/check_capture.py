@@ -59,7 +59,7 @@ def main() -> int:
     if check_capture(args.out):
         return 0
     if not args.install:
-        print("[capture] run schedule\\fpkt_api_setup_capture.bat with the scheduler's Python/user")
+        print("[capture] run python fpkt_api/check_capture.py --install with the scheduler's Python/user")
         return 1
     print("[capture] installing diagnostic package and Chromium; collection will not run", flush=True)
     for command in ([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-r", str(REQUIREMENTS)],

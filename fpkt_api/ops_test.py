@@ -240,7 +240,7 @@ def sku_popularity_from_url(url: Any) -> str | None:
 
 
 def now_crawl() -> datetime:
-    return datetime.now()
+    return datetime.now(siel_log.IST)
 
 
 def now_ist() -> datetime:
@@ -1589,6 +1589,7 @@ def listing_schema_record(
         "account_name": "flipkart",
         "product": product,
         "stage": stage,
+        "_crawl_timezone": "Asia/Kolkata",
         "_preserve_listing_rank": True,
         "page_no": row.get("page"),
         rank_field: rank,

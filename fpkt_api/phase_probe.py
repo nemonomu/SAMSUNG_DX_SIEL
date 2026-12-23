@@ -451,10 +451,45 @@ def review_row_from_value(value: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def atlas_review_row(card: dict[str, Any]) -> dict[str, Any] | None:
+    """Map one Flipkart Atlas review card to the existing review schema."""
+    def field(name: str) -> dict[str, Any]:
+        node = card.get(name)
+        value = node.get("value") if isinstance(node, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    text = field("customEllipsisData_0").get("prependingText")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    votes = field("likeDislikeData_0")
+    badge = value_text(field("label_19"))
+    return review_row_from_value({
+        "id": votes.get("reviewId"),
+        "rating": field("RatingStarsData_0").get("rating") or value_text(field("label_13")),
+        "title": value_text(field("label_14")),
+        "text": text,
+        "author": value_text(field("label_16")),
+        "created": value_text(field("label_20")),
+        "helpfulCount": votes.get("upvoteCount"),
+        "certifiedBuyer": badge in ("Verified Buyer", "Verified Purchase", "Certified Buyer") if badge else None,
+    })
+
+
 def review_rows_from_response(response: dict[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for slot in (response.get("RESPONSE") or {}).get("slots") or []:
         widget = slot.get("widget") or {}
+        if widget.get("type") == "ATLAS_WIDGET":
+            # Each grid entry is a separate review. Nested grids describe variants.
+            dls = (widget.get("data") or {}).get("dlsData") or {}
+            cards = (dls.get("gridData_0") or {}).get("value") or []
+            for card in cards:
+                value = card.get("value") if isinstance(card, dict) else None
+                if isinstance(value, dict):
+                    row = atlas_review_row(value)
+                    if row:
+                        rows.append(row)
+            continue
         if widget.get("type") != "REVIEWS":
             continue
         components = (widget.get("data") or {}).get("renderableComponents") or []

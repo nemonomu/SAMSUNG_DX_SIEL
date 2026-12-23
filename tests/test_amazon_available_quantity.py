@@ -165,6 +165,7 @@ class AmazonAvailableQuantityTests(unittest.TestCase):
         with patch.dict(sys.modules, {'insert_test_retail_com': ITR, 'siel_item_mst': mst,
                                       'psycopg2': pg, 'config': cfg}):
             runner._setup_db()
+            self.assertIn('-c timezone=Asia/Kolkata', pg.connect.call_args.kwargs['options'])
             for product in ITR.PRODUCT_LOWERS:
                 for status, expected in (('Only 2 left in stock.', 'Only 2 left in stock.'),
                                          ('In stock', None),
