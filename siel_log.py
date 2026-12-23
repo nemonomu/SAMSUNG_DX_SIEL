@@ -571,7 +571,7 @@ _NUM_ONLY_RE = re.compile(r'\s*\d[\d,]*\s*')
 # REF 전용 — anonCarousel 의 cross-category 누설 (washing/AC/phone) + ₹ price label drop.
 # 메모: feedback_domain_branching_pattern.md (HHP 등 검증된 도메인 path 1 byte 도 안 건드림).
 _REF_PRICE_NOISE_RE = re.compile(r'^[\s]*[₹$]|^\d+\s*offers?\s+from\s+[₹$]', re.IGNORECASE)
-_REF_REQUIRED_KEYWORD_RE = re.compile(r'refrigerator|freezer|\b\d+\s*l\b|\blitre', re.IGNORECASE)
+_REF_REQUIRED_KEYWORD_RE = re.compile(r'refrigerator|\bfridge\b(?!\s+magnet)|freezer|\b\d+\s*l\b|\blitre', re.IGNORECASE)
 
 # LDY 전용 — anonCarousel cross-category 누설 (Refrigerator/AC/TV/Garbage Bags/Mixer 등).
 _LDY_REQUIRED_KEYWORD_RE = re.compile(
@@ -608,7 +608,7 @@ def filter_similar_noise(parts):
 def filter_similar_noise_ref(parts):
     """REF 전용 — base filter + ₹ price label drop + refrigerator keyword 필수 (cross-category 차단).
 
-    legit REF 제품명: 'Refrigerator' / 'Freezer' 단어 또는 'XXX L' / 'Litre' 용량 표시 포함.
+    legit REF 제품명: 'Refrigerator' / 'Fridge' / 'Freezer' 또는 'XXX L' / 'Litre' 용량 표시 포함.
     noise: '1 offer from ₹...', '₹38,490.00' (price label), 'Panasonic 1.5 Ton ... AC' / 'Haier 6 kg ... Washing Machine' (cross-category).
     HHP / TV / LDY 는 이 함수 호출 안 함 — filter_similar_noise (기본) 그대로."""
     if not parts:

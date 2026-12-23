@@ -56,6 +56,12 @@ STAGE = 'detail'
 IST = timezone(timedelta(hours=5, minutes=30))
 
 EXPAND_FIELDS = {'expand_additional_details', 'expand_item_details'}
+SIMILAR_CURRENT_XPATH = (
+    '//div[@aria-label="Customers who viewed this item also viewed" '
+    'or @aria-label="Customers also viewed these products"]'
+    '//li[not(contains(@class,"a-carousel-card-empty"))]'
+    '//a[contains(@href,"/dp/")]//div[contains(@class,"p13n-sc-truncate-fallback")]'
+)
 
 _logger = None
 _html_path = None
@@ -590,16 +596,24 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
                     parts = _extract_multi_raw(driver, xpath)
             rec[field] = siel_log.format_review_content(parts)
         elif field == 'retailer_sku_name_similar':
+            current_layout = product in ('tv', 'ref')
+            carousel_selector = 'div[aria-labelledby="Customers who viewed this item also viewed"]'
+            if current_layout:
+                carousel_selector += (', div[aria-label="Customers who viewed this item also viewed"], '
+                                      'div[aria-label="Customers also viewed these products"]')
             # sims carousel lazy load — 7번째 SKU 가 lazy. carousel viewport center scrollIntoView + 짧은 wait
             try:
                 driver.execute_script(
-                    "var c = document.querySelector('div[aria-labelledby=\"Customers who viewed this item also viewed\"]');"
-                    " if (c) c.scrollIntoView({block: 'center', behavior: 'instant'});"
+                    "var c = document.querySelector(arguments[0]);"
+                    " if (c) c.scrollIntoView({block: 'center', behavior: 'instant'});",
+                    carousel_selector
                 )
             except WebDriverException:
                 pass
             time.sleep(1.5)
             parts = _extract_multi_raw(driver, xpath)
+            if not parts and current_layout:
+                parts = _extract_multi_raw(driver, SIMILAR_CURRENT_XPATH)
             # race retry — LDY 인기 product (csr have row sim NULL 51.9% — TV 0% 대비 race 확정)
             # carousel placeholder DOM 미추가 함정: querySelector null 시 scrollIntoView JS no-op → 단순 sleep 만
             # 3 단계 보강: (1) scroll_to_bottom 재호출 lazy trigger, (2) scrollIntoView center,
@@ -608,8 +622,9 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
                 scroll_to_bottom(driver, pause=0.7, max_scrolls=5)
                 try:
                     driver.execute_script(
-                        "var c = document.querySelector('div[aria-labelledby=\"Customers who viewed this item also viewed\"]');"
-                        " if (c) c.scrollIntoView({block: 'center', behavior: 'instant'});"
+                        "var c = document.querySelector(arguments[0]);"
+                        " if (c) c.scrollIntoView({block: 'center', behavior: 'instant'});",
+                        carousel_selector
                     )
                 except WebDriverException:
                     pass
@@ -619,12 +634,15 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
                             By.XPATH,
                             "//div[@aria-labelledby='Customers who viewed this item also viewed']"
                             "//li[not(contains(@class,'a-carousel-card-empty'))]"
-                            "//a[contains(@href,'/dp/')]"
+                            "//a[contains(@href,'/dp/')]" +
+                            (" | " + SIMILAR_CURRENT_XPATH if current_layout else "")
                         )) >= 3
                     )
                 except TimeoutException:
                     pass
                 parts = _extract_multi_raw(driver, xpath)
+                if not parts and current_layout:
+                    parts = _extract_multi_raw(driver, SIMILAR_CURRENT_XPATH)
             if product == 'ref':
                 parts = siel_log.filter_similar_noise_ref(parts)
             elif product == 'ldy':
