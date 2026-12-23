@@ -15,7 +15,7 @@ case "$mode" in
 esac
 if (( $# > 1 )); then echo "Unexpected extra arguments" >&2; exit 2; fi
 
-read -r -a products <<< "${FPKT_PRODUCTS-tv hhp ref ldy}"
+read -r -a products <<< "${FPKT_PRODUCTS-tv ref ldy}"
 if (( ${#products[@]} == 0 )); then echo "Empty FPKT_PRODUCTS" >&2; exit 2; fi
 declare -A seen=()
 for product in "${products[@]}"; do

@@ -81,11 +81,20 @@ esac
         self.assertIn("--db-insert --db-dry-run", call)
         self.assertNotIn("--real-batch-id", call)
 
+    def test_default_insert_runs_tv_ref_ldy_in_order(self):
+        calls = self.invoke(mode="insert")
+        self.assertEqual([c.split()[3] for c in calls], ["tv", "ref", "ldy"])
+        self.assertIn("--products tv ref ldy --apply", self.calls.read_text())
+        for call in calls:
+            self.assertIn("--db-insert --real-batch-id", call)
+            self.assertIn("--main-target 300 --bsr-target 100", call)
+            self.assertNotIn("--db-dry-run", call)
+
     def test_retry_only_recoverable_failures_and_protect_pending_files(self):
         (self.root / "retry_once").touch()
         (self.root / "fpkt_api/.db_pending_ref.json").touch()
         calls = self.invoke(mode="insert", code=87, TV_STATUS="86", REF_STATUS="87",
-                            FPKT_EMAIL_REPORT="1")
+                            FPKT_PRODUCTS="tv hhp ref ldy", FPKT_EMAIL_REPORT="1")
         self.assertEqual([c.split()[3] for c in calls], ["tv", "hhp", "ref", "ldy", "hhp"])
         self.assertIn("git pull --ff-only", self.calls.read_text())
         self.assertNotIn("cleanup_crawler_artifacts", self.calls.read_text())

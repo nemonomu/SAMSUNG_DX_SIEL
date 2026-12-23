@@ -99,13 +99,14 @@ bash schedule/fpkt_api_run_all.sh check
 # TV만 수집해 파일로 저장한다.
 FPKT_MAIN_TARGET=25 FPKT_BSR_TARGET=25 bash schedule/fpkt_api_run_tv.sh no-db
 
-# 4개 품목을 소량 수집하고 DB 적재 후 롤백한다.
+# TV, REF, LDY를 소량 수집하고 DB 적재 후 롤백한다.
 FPKT_MAIN_TARGET=25 FPKT_BSR_TARGET=25 bash schedule/fpkt_api_run_all.sh dry-run
 
-# 실제 운영 적재. TV, HHP, REF, LDY 순서로 실행한다.
+# TV → REF → LDY 순서로 품목별 수집과 DB 적재를 진행한다.
 bash schedule/fpkt_api_run_all.sh insert
 ```
 
+- 전체 실행은 기본적으로 HHP를 제외한다. `FPKT_PRODUCTS`를 지정하면 해당 목록과 순서를 사용한다.
 - 개별 실행 파일은 `fpkt_api_run_tv.sh`, `fpkt_api_run_hhp.sh`, `fpkt_api_run_ref.sh`, `fpkt_api_run_ldy.sh`다.
   기본값은 MAIN 300개, BSR 100개, 전체 상세, 상품당 리뷰 최대 20건이다.
 - `check`는 Python과 Chromium을 오프라인으로 확인한다. 그 외 모드는 먼저 `git pull --ff-only`를 시도한다.
