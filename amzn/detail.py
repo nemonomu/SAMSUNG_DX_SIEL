@@ -577,12 +577,10 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
             rec[field] = None
             continue
         if field == 'detailed_review_content':
-            def read_bodies():
-                return [text for text in _extract_multi_raw(driver, xpath)
-                        if text != '[media-only review]'][:8]
-
-            parts = read_bodies()
-            if len(parts) < 8:
+            parts = _extract_multi_raw(driver, xpath)
+            if not parts:
+                # review section lazy-load — explicit scroll + sleep 3-tier retry
+                # 같은 product 가 timing 따라 fill/null 변동 (els=8 / els=0). full-run 0/400 회귀 방지
                 try:
                     driver.execute_script(
                         "var e = document.getElementById('reviewsMedley');"
@@ -590,13 +588,12 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
                     )
                 except WebDriverException:
                     pass
-                for attempt in range(2):
+                time.sleep(3)
+                scroll_to_bottom(driver, pause=0.7, max_scrolls=5)
+                parts = _extract_multi_raw(driver, xpath)
+                if not parts:
                     time.sleep(3)
-                    if attempt == 0:
-                        scroll_to_bottom(driver, pause=0.7, max_scrolls=5)
-                    parts = max(parts, read_bodies(), key=len)
-                    if len(parts) == 8:
-                        break
+                    parts = _extract_multi_raw(driver, xpath)
             rec[field] = siel_log.format_review_content(parts)
         elif field == 'retailer_sku_name_similar':
             current_layout = product in ('tv', 'ref')

@@ -65,19 +65,6 @@ class AmazonRatingTests(unittest.TestCase):
                                                   'https://www.amazon.in/dp/B0HQJDZX9K', selector, 'test')
                         self.assertEqual(row.get('star_rating'), expected)
 
-    def test_review_keeps_best_snapshot_up_to_eight_bodies(self):
-        field = 'detailed_review_content'
-        with patch.object(detail, 'check_and_recover_sorry', return_value=True), \
-             patch.object(detail, 'maybe_save_html'), patch.object(detail, 'maybe_save_html_post'), \
-             patch.object(detail, 'scroll_to_bottom'), patch.object(detail.time, 'sleep'), \
-             patch.object(detail, '_extract_multi_raw') as read:
-            for later, expected in (([], 1), (['[media-only review]'] + list('123456789'), 8)):
-                read.side_effect = [['Great tv'], [], later]
-                row = detail.crawl_detail(Driver('<div/>'), 'tv', 'https://www.amazon.in/dp/B0HQJDZX9K',
-                                          {field: {'xpath': '//p'}}, 'test')
-                self.assertEqual(len(row[field].split('|||')), expected)
-                self.assertNotIn('[media-only review]', row[field])
-
     def test_no_reviews_sentinel_is_preserved(self):
         markup = '<div><div id="reviewsMedley">There are 0 customer reviews</div></div>'
         selector = {'star_rating': {'xpath': '//*[@data-hook="rating-out-of-text"]'},

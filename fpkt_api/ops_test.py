@@ -1465,8 +1465,6 @@ def review_for_product(
     pages: int,
     max_reviews: int,
 ) -> list[dict[str, Any]]:
-    if max_reviews <= 0:
-        return []
     commands = page_fetch_curl_commands(api_dir / "review_curl.txt")
     if not commands:
         raise ValueError("review_curl.txt has no page/fetch request")
@@ -1484,16 +1482,14 @@ def review_for_product(
         context.pop("pageHashKey", None)
         response = fetch_json(url, headers, body)
         for row in review_rows_from_response(response):
-            if row.get("id") in seen:
-                continue
-            if row.get("id"):
-                seen.add(row["id"])
-            row["review_url"] = review_url
-            row["page"] = page
-            row["duplicate"] = False
-            rows.append(row)
             if len(rows) >= max_reviews:
                 return rows
+            row["review_url"] = review_url
+            row["page"] = page
+            row["duplicate"] = bool(row.get("id") in seen)
+            if row.get("id"):
+                seen.add(row["id"])
+            rows.append(row)
     return rows
 
 
@@ -1656,7 +1652,7 @@ def detail_schema_record(
 
 
 def format_detailed_review_content(rows: list[dict[str, Any]]) -> str | None:
-    parts = [normalize_text(str(row.get("text") or "")) for row in rows if not row.get("duplicate")]
+    parts = [normalize_text(str(row.get("text") or "")) for row in rows]
     parts = [part for part in parts if part]
     if not parts:
         return None
