@@ -594,7 +594,8 @@ def emit(rec: dict) -> None:
     if _logger is not None:
         siel_log.warn_price_logic(_logger, rec)
         siel_log.log_record_summary(_logger, rec)
-    _update_progress(rec)
+    if rec.get('stage') != 'main_status':
+        _update_progress(rec)
 
 
 def make_batch_id(stage: str, product: str) -> str:
@@ -710,6 +711,7 @@ def crawl_main(driver, product: str, selectors: dict, batch_id: str,
     black_friday_field = BLACK_FRIDAY_FIELDS.get(product)
     rank = 0
     seen_keys = set()
+    sponsored_keys = set()
     duplicate_count = 0
     page_limit = min(max_pages, MAIN_MAX_PAGE_LIMIT)
     if _logger and max_pages > page_limit:
@@ -778,8 +780,15 @@ def crawl_main(driver, product: str, selectors: dict, batch_id: str,
             key = listing_record_key(rec) or f'__no_key_main_{page}_{raw_pos}'
             if key in seen_keys:
                 duplicate_count += 1
+                if product == 'ldy' and rec.get('sku_status') == 'Sponsored' and key not in sponsored_keys:
+                    emit({'stage': 'main_status', 'account_name': ACCOUNT_NAME, 'product': product,
+                          'asin': rec.get('asin'), 'product_url': rec.get('product_url'),
+                          'sku_status': 'Sponsored', 'batch_id': batch_id})
+                    sponsored_keys.add(key)
                 continue
             seen_keys.add(key)
+            if rec.get('sku_status') == 'Sponsored':
+                sponsored_keys.add(key)
             rank += 1
             rec.update({
                 'account_name':   ACCOUNT_NAME,

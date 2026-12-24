@@ -596,7 +596,7 @@ def crawl_detail(driver, product: str, url: str, selectors: dict, batch_id: str,
                     parts = _extract_multi_raw(driver, xpath)
             rec[field] = siel_log.format_review_content(parts)
         elif field == 'retailer_sku_name_similar':
-            current_layout = product in ('tv', 'ref')
+            current_layout = product in ('tv', 'ref', 'ldy')
             carousel_selector = 'div[aria-labelledby="Customers who viewed this item also viewed"]'
             if current_layout:
                 carousel_selector += (', div[aria-label="Customers who viewed this item also viewed"], '

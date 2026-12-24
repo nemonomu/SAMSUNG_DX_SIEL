@@ -63,4 +63,11 @@ class AmazonSimilarTests(unittest.TestCase):
         self.assertEqual(collect(markup, 'ref'), 'Solimo Mini Fridge 45 Liters')
         self.assertIsNone(collect('<main></main>', 'ref'))
 
+    def test_ldy_current_layout_preserves_filter_and_old_priority(self):
+        current = widget('aria-label', 'Customers who viewed this item also viewed', 'Haier 6 kg Washing Machine')
+        unrelated = widget('aria-label', 'Customers who viewed this item also viewed', 'Decorative fridge magnets')
+        self.assertEqual(collect('<main>' + current + unrelated + '</main>', 'ldy'), 'Haier 6 kg Washing Machine')
+        old = widget('aria-labelledby', 'Customers who viewed this item also viewed', 'Samsung Washer')
+        self.assertEqual(collect('<main>' + old + current + '</main>', 'ldy'), 'Samsung Washer')
+
 if __name__ == '__main__': unittest.main()

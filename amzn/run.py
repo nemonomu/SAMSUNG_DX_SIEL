@@ -471,6 +471,11 @@ def _make_dual(orig_emit):
             return
         if stage == 'main':
             _main_cache.setdefault(key, rec)
+        elif stage == 'main_status':
+            previous = _main_cache.get(key)
+            if (previous and rec.get('product') == 'ldy' and rec.get('sku_status') == 'Sponsored'
+                    and previous.get('product') == 'ldy' and previous.get('batch_id') == rec.get('batch_id')):
+                previous['sku_status'] = 'Sponsored'
         elif stage == 'bsr':
             _bsr_cache.setdefault(key, rec)
         elif stage == 'detail':
@@ -498,6 +503,8 @@ def run_listing_capture(driver, product: str, stage: str,
 
     def capturing(rec):
         original_emit(rec)
+        if rec.get('stage') == 'main_status':
+            return
         stats['emitted'] += 1
         rank = rec.get(rank_field)
         u = rec.get('product_url') or ''

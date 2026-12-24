@@ -707,6 +707,13 @@ def main() -> int:
                     n_main += 1
                 else:
                     n_bsr += 1
+            elif stage == 'main_status':
+                previous = (listing_by_url.get(key) or {}).get('main')
+                if (previous and (rec.get('account_name') or '').lower() == 'amazon'
+                        and rec.get('product') == 'ldy' and rec.get('sku_status') == 'Sponsored'
+                        and (previous.get('account_name') or '').lower() == 'amazon'
+                        and previous.get('product') == 'ldy' and previous.get('batch_id') == rec.get('batch_id')):
+                    previous['sku_status'] = 'Sponsored'
             elif stage == 'detail':
                 detail_skip_reason = rec.get('_detail_skip')
                 redirect_skip = detail_skip_reason == 'asin_mismatch' and rec.get('redirect') is True
