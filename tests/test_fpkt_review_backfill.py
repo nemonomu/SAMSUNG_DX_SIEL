@@ -15,6 +15,7 @@ from phase_probe import review_rows_from_response
 
 def atlas(*cards):
     return {"widget": {"type": "ATLAS_WIDGET", "widgetName": "ATLAS_ASPECT_REVIEWS",
+                       "tracking": {"productId": "A"},
                        "data": {"dlsData": {"gridData_0": {"value": [{"value": c} for c in cards]}}}}}
 
 
@@ -32,7 +33,7 @@ def card(index):
 
 
 def response(*slots):
-    return {"RESPONSE": {"slots": list(slots)}}
+    return {"RESPONSE": {"pageData": {"pageContext": {"productId": "A"}}, "slots": list(slots)}}
 
 
 class ReviewTests(unittest.TestCase):
@@ -49,7 +50,7 @@ class ReviewTests(unittest.TestCase):
     def test_two_pages_no_retry_and_output_format(self):
         pages = [response(atlas(*(card(i) for i in range(start, start + 10)))) for start in (0, 10)]
         with patch.object(ops, "page_fetch_curl_commands", return_value=[(0, "url", "{}", {})]), \
-                patch.object(ops, "fetch_json", side_effect=pages) as fetch:
+                patch.object(ops, "fetch_json_no_redirect", side_effect=pages) as fetch:
             rows, log = ops.review_for_product_with_retries(
                 Path("."), "https://www.flipkart.com/x/product-reviews/y?pid=A", 2, 5, 20, 67, 2, "A")
         self.assertEqual(log, [])

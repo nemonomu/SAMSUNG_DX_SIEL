@@ -18,7 +18,7 @@ import ops_test as ops
 class PartialFailureTests(unittest.TestCase):
     def test_detail_and_review_failures_keep_listing_and_original_ranks(self):
         main = [
-            {"product_id": f"TEST{i}", "product_url": f"https://example.test/p/item?pid=TEST{i}",
+            {"product_id": f"TEST{i}", "product_url": f"https://www.flipkart.com/p/item?pid=TEST{i}",
              "product_name": f"TV {i}", "main_rank": rank, "final_price": "1000"}
             for i, rank in enumerate((1, 2, 4))
         ]
@@ -29,7 +29,7 @@ class PartialFailureTests(unittest.TestCase):
         def fake_detail(_api_dir, url, _product, _retries, _label):
             if "TEST1" in url:
                 raise TimeoutError("detail unavailable")
-            return {"source_url": url, "sku": "known-model", "screen_size": "108 cm (43 inch)",
+            return {"source_url": url, "_identity_verified_pid": ops.url_pid(url), "sku": "known-model", "screen_size": "108 cm (43 inch)",
                     "model_year": "2026", "count_of_star_ratings": "100",
                     "count_of_reviews": "1" if "TEST2" in url else "0",
                     "review_url": url if "TEST2" in url else None}, []

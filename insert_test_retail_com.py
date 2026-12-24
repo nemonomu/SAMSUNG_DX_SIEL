@@ -30,6 +30,7 @@ import psycopg2.extras
 import config
 import siel_item_mst
 import siel_log
+from fpkt_merge import listing_pid, listing_value, verified_detail
 from amzn.quantity import LISTING_QUANTITY_PRODUCTS, quantity_text as amazon_available_quantity
 from amzn.tv_discount import BLACK_FRIDAY_DEAL, BLACK_FRIDAY_FIELDS
 
@@ -452,6 +453,20 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
         d = detail.get(key, {})
         # account/product 정규화 (primary 기준)
         account = (primary.get('account_name') or d.get('account_name') or '').capitalize()
+        if account.lower() == 'flipkart':
+            if m and b:
+                main_id, bsr_id = listing_pid(m), listing_pid(b)
+                if not main_id or not bsr_id or main_id != bsr_id:
+                    # Direct callers must not combine rows the JSONL reader would quarantine.
+                    if main_id:
+                        b = {}
+                    elif bsr_id:
+                        m = {}
+                    else:
+                        continue
+                    primary = m or b
+            if d and (not verified_detail(d) or listing_pid(primary) != d.get('_identity_verified_pid')):
+                d = {}
         # API listing ranks describe the observed order, even when ranks have gaps.
         preserve_rank = account.lower() == 'flipkart' and primary.get('_preserve_listing_rank') is True
         prod = (primary.get('product') or d.get('product') or '').upper()
@@ -532,6 +547,10 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
             )
 
         available_quantity = primary.get('available_quantity_for_purchase')
+        popularity = primary.get('sku_popularity') or d.get('sku_popularity')
+        if (account or '').lower() == 'flipkart':
+            available_quantity, _ = listing_value(m, b, 'available_quantity_for_purchase')
+            popularity, _ = listing_value(m, b, 'sku_popularity')
         if (account or '').lower() == 'amazon' and prod.lower() in LISTING_QUANTITY_PRODUCTS:
             # Same primary listing as page_type: main first, otherwise BSR.
             # Missing listing stock must never be filled from detail inventory.
@@ -583,8 +602,8 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
             # 배송/재고
             'delivery_availability':           d.get('delivery_availability') or primary.get('delivery_availability'),
             'available_quantity_for_purchase': available_quantity,
-            # 마케팅 — sku_popularity main NULL 시 detail fallback (Flipkart anti-bot 시 main 100% NULL 대응)
-            'sku_popularity': primary.get('sku_popularity') or d.get('sku_popularity'),
+            # 마케팅 — Flipkart는 검증된 main/bsr 목록값만 사용한다.
+            'sku_popularity': popularity,
             'sku_status':     primary.get('sku_status'),
             # 순위 — main + bsr 둘 다 보존 (같은 SKU 가 양쪽에 있으면 함께 set)
             'main_rank': (main_rank_by_key.get(key) if (renumber_ranks and not preserve_rank and m)
@@ -677,6 +696,7 @@ def main() -> int:
     detail_skip_keys = set()
     n_main = n_bsr = n_detail = n_other = 0
     n_dup_main = n_dup_bsr = 0
+    n_identity_quarantined = 0
 
     with open(jsonl_path, 'r', encoding='utf-8') as f:
         for line in f:
@@ -688,6 +708,15 @@ def main() -> int:
             except json.JSONDecodeError:
                 continue
             stage = rec.get('stage')
+            if (rec.get('account_name') or '').lower() == 'flipkart':
+                if stage in ('main', 'bsr') and not listing_pid(rec):
+                    n_identity_quarantined += 1
+                    print(f"[insert_test] identity_quarantine stage={stage} item={rec.get('_source_product_id') or rec.get('product_id') or 'unknown'}", file=sys.stderr)
+                    continue
+                if stage == 'detail' and not verified_detail(rec):
+                    n_identity_quarantined += 1
+                    print(f"[insert_test] identity_quarantine stage=detail item={rec.get('item') or 'unknown'}", file=sys.stderr)
+                    continue
             key = listing_key(rec)
             if not key:
                 n_other += 1
@@ -720,7 +749,7 @@ def main() -> int:
             else:
                 n_other += 1
 
-    print(f'[insert_test] read main={n_main} bsr={n_bsr} detail={n_detail} other={n_other} unique_listing={len(listing_by_url)} dup_main={n_dup_main} dup_bsr={n_dup_bsr}',
+    print(f'[insert_test] read main={n_main} bsr={n_bsr} detail={n_detail} other={n_other} unique_listing={len(listing_by_url)} dup_main={n_dup_main} dup_bsr={n_dup_bsr} identity_quarantined={n_identity_quarantined}',
           file=sys.stderr)
 
     # retail_com 용 — main + bsr + detail merge (full)

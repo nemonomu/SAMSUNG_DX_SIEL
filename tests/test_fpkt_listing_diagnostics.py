@@ -270,7 +270,8 @@ class ListingTests(unittest.TestCase):
             sizes = bsr_sizes if sort == "popularity" else main_sizes
             return response(sizes[page-1], sum(sizes[:page-1]))
         def detail(*args, **kwargs):
-            return {"count_of_star_ratings": "100", "count_of_reviews": "0",
+            return {"source_url": args[1], "_identity_verified_pid": ops.url_pid(args[1]),
+                    "count_of_star_ratings": "100", "count_of_reviews": "0",
                     "screen_size": screen_size, "sku": "test", "model_year": "2026"}, []
         qa = (patch.object(ops, "validate_schema_outputs", wraps=ops.validate_schema_outputs) if real_qa
               else patch.object(ops, "validate_schema_outputs", return_value=([], [])))

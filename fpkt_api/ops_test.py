@@ -56,6 +56,10 @@ from phase_probe import (
 from collection_receipt import collection_attempt
 from siel_batch import next_batch_id
 import siel_log
+from fpkt_merge import listing_lid, listing_pid, listing_value, present, verified_detail
+from detail_safety import (UnsafeDetailError, fetch_json_no_redirect,
+                           request_without_redirect, target_detail_response,
+                           verify_api_product, verify_html_product, target_review_response)
 
 
 PRODUCT_QUERY = {
@@ -408,7 +412,7 @@ def listing_until(
         final_before = len(final_rows)
         status = "ok"
         for row in products:
-            key = row_url_pid(row) or row.get("product_id") or row.get("item_id") or row.get("product_url")
+            key = listing_pid(row)
             meta = html_meta.get(str(key or ""))
             api_discount = deal_label_from_text(str(row.get("discount_type") or ""))
             if meta:
@@ -421,9 +425,13 @@ def listing_until(
             raw["stage"] = stage
             raw["duplicate"] = bool(key in seen)
             raw["crawl_datetime"] = crawl_ts()
+            if not key:
+                raw["identity_error"] = "listing_item_url_unverified"
             if raw.get("sponsorship_source"):
                 raw["sponsorship_observed_at"] = captured_at
             raw_rows.append(raw)
+            if not key:
+                continue
             if key in seen:
                 continue
             if key:
@@ -639,6 +647,7 @@ def fallback_review_url(product_url: str) -> str | None:
 def detail_from_html(text: str, source_url: str) -> dict[str, Any]:
     doc = html.fromstring(text)
     ld = product_ld(doc)
+    verify_html_product(ld, url_pid(source_url))
     rating = ld.get("aggregateRating") or {}
     offers = ld.get("offers") or {}
     anchors = doc.xpath(
@@ -651,8 +660,6 @@ def detail_from_html(text: str, source_url: str) -> dict[str, Any]:
         if same_pid(source_url, absolute):
             review_url = absolute
             break
-    if not review_url and anchors:
-        review_url = urljoin("https://www.flipkart.com", anchors[0])
     if not review_url:
         review_url = fallback_review_url(source_url)
 
@@ -699,6 +706,17 @@ def detail_from_html(text: str, source_url: str) -> dict[str, Any]:
         "review_url": review_url,
         "jsonld_review_count": len(ld.get("review") or []),
     }
+
+
+def html_detail_with_retries(url: str, headers: dict[str, str], retries: int) -> dict[str, Any]:
+    """Retry the original URL only; never follow a redirect to another page."""
+    for attempt in range(min(max(retries, 0), 2) + 1):
+        try:
+            return detail_from_html(request_without_redirect(url, headers, timeout=40), url)
+        except UnsafeDetailError:
+            if attempt >= min(max(retries, 0), 2):
+                raise
+    raise UnsafeDetailError('HTML detail identity could not be verified')
 
 
 def review_uri(review_url: str) -> str:
@@ -1367,7 +1385,7 @@ def detail_api_response(api_dir: Path, product_url: str) -> dict[str, Any]:
     context["paginatedFetch"] = False
     context["slotContextMap"] = {}
     context["paginationContextMap"] = {}
-    return fetch_json(url, headers, body)
+    return fetch_json_no_redirect(url, headers, body)
 
 
 def detail_from_api_response(response: dict[str, Any], source_url: str, product: str = "tv") -> dict[str, Any]:
@@ -1438,13 +1456,21 @@ def detail_from_api_with_retries(
 ) -> tuple[dict[str, Any], list[str]]:
     messages: list[str] = []
     last_exc: Exception | None = None
-    for attempt in range(0, max(retries, 0) + 1):
+    retries = min(max(retries, 0), 2)
+    for attempt in range(0, retries + 1):
         try:
+            expected_pid = listing_pid({'product_url': product_url, 'product_id': url_pid(product_url)})
+            if not expected_pid:
+                raise UnsafeDetailError('requested product URL has no verified item')
+            response = detail_api_response(api_dir, product_url)
+            verified_pid = verify_api_product(response, expected_pid)
             detail = detail_from_api_response(
-                detail_api_response(api_dir, product_url),
+                target_detail_response(response, verified_pid, product),
                 product_url,
                 product,
             )
+            detail['retailer_sku_name_similar'] = similar_product_names(response)
+            detail['_identity_verified_pid'] = verified_pid
             if attempt > 0:
                 messages.append(f"[detail_retry] {label} attempt={attempt}/{retries} recovered")
             return detail, messages
@@ -1480,11 +1506,15 @@ def review_for_product(
         context["paginatedFetch"] = page > 1
         context["paginationContextMap"] = {}
         context.pop("pageHashKey", None)
-        response = fetch_json(url, headers, body)
-        for row in review_rows_from_response(response):
+        response = fetch_json_no_redirect(url, headers, body)
+        verified_pid = url_pid(review_url)
+        if not listing_pid({'product_url': review_url, 'product_id': verified_pid}):
+            raise UnsafeDetailError('review URL has no verified item')
+        for row in review_rows_from_response(target_review_response(response, verified_pid)):
             if len(rows) >= max_reviews:
                 return rows
             row["review_url"] = review_url
+            row["_identity_verified_pid"] = verified_pid
             row["page"] = page
             row["duplicate"] = bool(row.get("id") in seen)
             if row.get("id"):
@@ -1605,9 +1635,12 @@ def listing_schema_record(
         "star_rating": text_or_none(row.get("star_rating")),
         "count_of_star_ratings": best_count_text(row.get("count_of_star_ratings")),
         "count_of_reviews": count_text(row.get("count_of_reviews")),
-        "sku_popularity": row.get("sku_popularity") or sku_popularity_from_url(row.get("product_url")),
+        "sku_popularity": (row.get("sku_popularity") if present(row.get("sku_popularity"))
+                           else sku_popularity_from_url(row.get("product_url"))),
         "sku_status": row.get("sku_status"),
         "available_quantity_for_purchase": row.get("available_quantity_for_purchase"),
+        "_source_product_id": row.get("product_id") or row.get('_source_product_id') or row.get('fsn') or row.get('item'),
+        "_source_listing_id": row.get("listing_id"),
         "batch_id": batch_id,
         "crawl_datetime": row_crawl_dt,
     }
@@ -1632,11 +1665,13 @@ def detail_schema_record(
         "fsn": fsn,
         "item": fsn,
         "sku": detail.get("sku"),
+        "_identity_verified_pid": detail.get("_identity_verified_pid"),
         "retailer_sku_name": detail.get("retailer_sku_name"),
         "final_sku_price": price_fields["final_sku_price"],
         "original_sku_price": price_fields["original_sku_price"],
         "savings": price_fields["savings"],
         "discount_type": text_or_none(detail.get("discount_type")),
+        "sku_popularity": text_or_none(detail.get("sku_popularity")),
         "retailer_sku_name_similar": text_or_none(detail.get("retailer_sku_name_similar")),
         "star_rating": text_or_none(detail.get("star_rating")),
         "count_of_star_ratings": best_count_text(detail.get("count_of_star_ratings")),
@@ -1834,6 +1869,59 @@ def key_for_row(row: dict[str, Any]) -> str | None:
     return row_url_pid(row) or row.get("fsn") or row.get("item") or row.get("product_id") or row.get("product_url")
 
 
+def verified_detail_or_review(row: dict[str, Any]) -> bool:
+    return verified_detail(row)
+
+
+def popularity_listing(row: dict[str, Any] | None) -> dict[str, Any]:
+    if not row:
+        return {}
+    result = dict(row)
+    if not present(result.get("sku_popularity")):
+        result["sku_popularity"] = sku_popularity_from_url(result.get("product_url"))
+    return result
+
+
+def listing_fallback_summary(main_rows, bsr_rows):
+    mains = {key_for_row(row): row for row in main_rows if key_for_row(row)}
+    bsrs = {key_for_row(row): row for row in bsr_rows if key_for_row(row)}
+    unverified = [row for row in main_rows + bsr_rows if not listing_pid(row)]
+    counts = {"sku_popularity": 0, "available_quantity_for_purchase": 0, "identity_blocked": 0,
+              "bsr_different_listing": 0, "bsr_listing_unverified": 0,
+              "identity_unverified_rows": len(unverified),
+              "identity_unverified_examples": ','.join(str(row.get('product_id') or key_for_row(row) or 'unknown') for row in unverified[:5]) or '-'}
+    for key in mains.keys() & bsrs.keys():
+        main, bsr = mains[key], bsrs[key]
+        if not listing_pid(main) or not listing_pid(bsr) or listing_pid(main) != listing_pid(bsr):
+            counts["identity_blocked"] += 1
+        for field in ("sku_popularity", "available_quantity_for_purchase"):
+            left, right = (popularity_listing(main), popularity_listing(bsr)) if field == "sku_popularity" else (main, bsr)
+            source = listing_value(left, right, field)[1]
+            if source == "bsr_fallback":
+                counts[field] += 1
+                main_lid, bsr_lid = listing_lid(main), listing_lid(bsr)
+                if not main_lid or not bsr_lid:
+                    counts['bsr_listing_unverified'] += 1
+                elif main_lid != bsr_lid:
+                    counts['bsr_different_listing'] += 1
+    return counts
+
+
+def listing_fallback_events(main_rows, bsr_rows):
+    mains = {key_for_row(row): row for row in main_rows if key_for_row(row)}
+    bsrs = {key_for_row(row): row for row in bsr_rows if key_for_row(row)}
+    events = []
+    for key in sorted(mains.keys() & bsrs.keys()):
+        main, bsr = mains[key], bsrs[key]
+        for field in ('sku_popularity', 'available_quantity_for_purchase'):
+            left, right = (popularity_listing(main), popularity_listing(bsr)) if field == 'sku_popularity' else (main, bsr)
+            if listing_value(left, right, field)[1] == 'bsr_fallback':
+                events.append({'item': key, 'field': field, 'source': 'bsr',
+                               'main_listing_id': listing_lid(main) or '-',
+                               'bsr_listing_id': listing_lid(bsr) or '-'})
+    return events
+
+
 def publish_sponsorship_evidence(product, batch_id, main_rows, bsr_rows, retail_rows):
     root = os.getenv("DX_COLUMN_EVIDENCE_DIR")
     if not root or product.upper() not in {"TV", "REF", "LDY"} or not re.fullmatch(r"f_\d{8}_\d{6}", batch_id):
@@ -1885,6 +1973,11 @@ def build_schema_outputs(
     crawl_dt: str,
     batch_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    # Unverified listings stay in raw/quarantine files, never in merged output.
+    main_rows = [row for row in main_rows if listing_pid(row)]
+    bsr_rows = [row for row in bsr_rows if listing_pid(row)]
+    details = [row for row in details if verified_detail_or_review(row)]
+    reviews = [row for row in reviews if verified_detail_or_review(row)]
     product_key = product.lower()
     retail_cols = RETAIL_COM_COLS_BY_PRODUCT[product_key]
     product_list_cols = PRODUCT_LIST_COLS_BY_PRODUCT[product_key]
@@ -1916,6 +2009,8 @@ def build_schema_outputs(
         main = main_by_key.get(key)
         bsr = bsr_by_key.get(key)
         primary = main or bsr or {}
+        popularity, _ = listing_value(popularity_listing(main), popularity_listing(bsr), "sku_popularity")
+        quantity, _ = listing_value(main, bsr, "available_quantity_for_purchase")
         detail = detail_by_key.get(key, {})
         detailed_reviews = format_detailed_review_content(reviews_by_key.get(key, []))
         final_price_value = primary.get("final_price") or detail.get("final_sku_price")
@@ -1960,9 +2055,8 @@ def build_schema_outputs(
             "savings": retail_price_fields["savings"],
             "discount_type": text_or_none(primary.get("discount_type")),
             "delivery_availability": text_or_none(detail.get("delivery_availability")),
-            "available_quantity_for_purchase": primary.get("available_quantity_for_purchase"),
-            "sku_popularity": primary.get("sku_popularity") or detail.get("sku_popularity")
-            or sku_popularity_from_url(primary.get("product_url")),
+            "available_quantity_for_purchase": quantity,
+            "sku_popularity": popularity,
             "sku_status": primary.get("sku_status"),
             "main_rank": to_int(main.get("main_rank") if main else None),
             "bsr_rank": to_int(bsr.get("bsr_rank") if bsr else None),
@@ -1991,8 +2085,8 @@ def build_schema_outputs(
             "original_sku_price": listing_price_fields["original_sku_price"],
             "savings": listing_price_fields["savings"],
             "discount_type": text_or_none(primary.get("discount_type")),
-            "available_quantity_for_purchase": primary.get("available_quantity_for_purchase"),
-            "sku_popularity": primary.get("sku_popularity") or sku_popularity_from_url(primary.get("product_url")),
+            "available_quantity_for_purchase": quantity,
+            "sku_popularity": popularity or sku_popularity_from_url(primary.get("product_url")),
             "sku_status": primary.get("sku_status"),
             "main_rank": retail["main_rank"],
             "bsr_rank": retail["bsr_rank"],
@@ -2416,6 +2510,18 @@ def _run(args, run_dt, batch_id, attempt):
     write_csv(out_dir / "listing_errors.csv", listing_errors)
     lines.append(summarize_listing("main", main_raw, main_final, main_pages, args.main_target))
     lines.append(summarize_listing("bsr", bsr_raw, bsr_final, bsr_pages, args.bsr_target))
+    quarantined = []
+    for stage, raw_rows, final_rows in (("main", main_raw, main_final), ("bsr", bsr_raw, bsr_final)):
+        for row in raw_rows:
+            if not listing_pid(row):
+                quarantined.append({**row, 'identity_error': 'listing_item_url_unverified', 'listing_stage': stage})
+        for row in final_rows:
+            if not listing_pid(row) and row not in raw_rows:
+                quarantined.append({**row, 'identity_error': 'listing_item_url_unverified', 'listing_stage': stage})
+    write_csv(out_dir / 'identity_quarantine.csv', quarantined)
+    safe_main_final = [row for row in main_final if listing_pid(row)]
+    safe_bsr_final = [row for row in bsr_final if listing_pid(row)]
+    lines.append(f"[identity_quarantine] rows={len(quarantined)} file=identity_quarantine.csv")
     if any(row.get("exit_code") == STOP_EXIT_CODE for row in listing_errors):
         lines.extend([f"[listing_stop] exit={STOP_EXIT_CODE}; automatic product retry disabled",
                       "[detail] skipped: listing diagnostic stop",
@@ -2482,6 +2588,9 @@ def _run(args, run_dt, batch_id, attempt):
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str], list[str], dict[str, Any] | None]:
         url = target["product_url"]
         label = str(target.get("product_id") or url)
+        if not listing_pid(target):
+            return None, [], [], [], {'stage': 'detail', 'product_id': target.get('product_id'),
+                                     'url': url, 'attempts': 0, 'error': 'listing_item_url_unverified'}
         if existing_detail is None:
             try:
                 detail, local_detail_retry_lines = detail_from_api_with_retries(
@@ -2496,9 +2605,14 @@ def _run(args, run_dt, batch_id, attempt):
                     "stage": "detail",
                     "product_id": target.get("product_id"),
                     "url": url,
-                    "attempts": max(args.detail_retries, 0) + 1,
+                    "attempts": min(max(args.detail_retries, 0), 2) + 1,
                     "retry_phase": "final" if final_retry else "initial",
                     "error": repr(exc),
+                }
+            if not verified_detail_or_review(detail) or detail.get('_identity_verified_pid') != listing_pid(target):
+                return None, [], local_detail_retry_lines, [], {
+                    'stage': 'detail', 'product_id': target.get('product_id'), 'url': url,
+                    'error': 'detail_identity_unverified', 'attempts': 1,
                 }
             detail["product_id"] = target.get("product_id")
             detail["main_rank"] = target.get("main_rank")
@@ -2517,8 +2631,13 @@ def _run(args, run_dt, batch_id, attempt):
                 )
             else:
                 try:
-                    html_detail = detail_from_html(fetch_text(url, html_headers(args.api_dir)), url)
+                    html_detail = html_detail_with_retries(url, html_headers(args.api_dir), args.detail_retries)
                     html_count = best_count_text(html_detail.get("count_of_star_ratings"))
+                except UnsafeDetailError as exc:
+                    return None, [], local_detail_retry_lines, [], {
+                        'stage': 'detail', 'product_id': target.get('product_id'), 'url': url,
+                        'error': repr(exc), 'attempts': min(max(args.detail_retries, 0), 2) + 1,
+                    }
                 except Exception as exc:
                     html_count = None
                     local_detail_retry_lines.append(
@@ -2574,7 +2693,7 @@ def _run(args, run_dt, batch_id, attempt):
         details.append(detail)
 
     if args.max_detail >= 0 and not listing_errors:
-        targets = detail_targets(main_final, bsr_final, args.max_detail)
+        targets = detail_targets(safe_main_final, safe_bsr_final, args.max_detail)
         for idx, target in enumerate(targets, 1):
             url = target["product_url"]
             safe_print(f"[detail] {idx}/{len(targets)} {target.get('product_id')} {url}")
@@ -2598,6 +2717,10 @@ def _run(args, run_dt, batch_id, attempt):
             target_by_url = {row.get("product_url"): row for row in targets if row.get("product_url")}
             next_errors: list[dict[str, Any]] = []
             for error in errors:
+                if error.get('stage') == 'detail':
+                    # The initial detail attempt already used at most two retries.
+                    next_errors.append(error)
+                    continue
                 target = (
                     target_by_key.get(str(error.get("product_id") or ""))
                     or target_by_url.get(error.get("url"))
@@ -2671,8 +2794,12 @@ def _run(args, run_dt, batch_id, attempt):
     db_query_view_cols = DB_QUERY_VIEW_COLS_BY_PRODUCT[product_key]
     api_run_path = out_dir / "api_run.jsonl"
     retail_rows, product_list_rows, jsonl_rows = build_schema_outputs(
-        args.product, main_final, bsr_final, details, reviews, crawl_dt, batch_id
+        args.product, safe_main_final, safe_bsr_final, details, reviews, crawl_dt, batch_id
     )
+    fallback_counts = listing_fallback_summary(safe_main_final, safe_bsr_final)
+    lines.append("[listing_fallback] " + " ".join(f"{key}={value}" for key, value in fallback_counts.items()))
+    for event in listing_fallback_events(safe_main_final, safe_bsr_final):
+        lines.append("[listing_fallback_item] " + " ".join(f"{key}={value}" for key, value in event.items()))
     write_csv_fields(out_dir / f"{product_key}_retail_com_preview.csv", retail_rows, retail_cols)
     write_csv_fields(out_dir / f"{product_key}_product_list_preview.csv", product_list_rows, product_list_cols)
     write_csv_fields(out_dir / f"out_{product_key}_retail_com.csv", retail_rows, retail_cols)
@@ -2768,7 +2895,7 @@ def _run(args, run_dt, batch_id, attempt):
     if db_status == "OK" and args.real_batch_id and args.insert_max_n == 0:
         attempt.committed_output(insert_lines, expected_count=len(retail_rows))
         try:
-            publish_sponsorship_evidence(args.product, batch_id, main_final, bsr_final, retail_rows)
+            publish_sponsorship_evidence(args.product, batch_id, safe_main_final, safe_bsr_final, retail_rows)
         except (OSError, ValueError) as error:
             lines.append(f"[column_evidence] publish failed: {type(error).__name__}")
     lines.append("")

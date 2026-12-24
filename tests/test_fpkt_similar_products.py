@@ -145,6 +145,8 @@ class SimilarProductNamesTests(unittest.TestCase):
             "https://www.flipkart.com/sample/p/itm?pid=TEST123",
             "ldy",
         )
+        # The live detail adapter sets this only after verifying the API response.
+        detail['_identity_verified_pid'] = 'TEST123'
         record = detail_schema_record(
             detail,
             "ldy",

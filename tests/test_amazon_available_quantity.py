@@ -143,6 +143,9 @@ class AmazonAvailableQuantityTests(unittest.TestCase):
                     main = listing(product, account_name=account,
                                    available_quantity_for_purchase='Only 7 left')
                     detail = {'inventory_status': 'Only 2 left in stock.'}
+                    if account == 'flipkart':
+                        main.update(product_id='TEST123', product_url='https://www.flipkart.com/item?pid=TEST123')
+                        detail.update(source_url=main['product_url'], _identity_verified_pid='TEST123')
                     row = ITR.make_row(main, None, detail)
                     self.assertEqual(row['available_quantity_for_purchase'], 'Only 7 left')
                     self.assertEqual(row['inventory_status'], detail['inventory_status'])
