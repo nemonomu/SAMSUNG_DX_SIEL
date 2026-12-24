@@ -57,6 +57,23 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len({r["id"] for r in rows}), 20)
         self.assertEqual(ops.review_content_count(ops.format_detailed_review_content(rows)), 20)
 
+    def test_overlapping_pages_expand_until_twenty_distinct_ids(self):
+        pages = {1: range(10), 2: range(9, 19), 3: range(19, 20)}
+
+        def fetch(url, headers, body):
+            return response(atlas(*(card(i) for i in pages[body["pageContext"]["pageNumber"]])))
+
+        with patch.object(ops, "page_fetch_curl_commands", return_value=[(0, "url", "{}", {})]), \
+                patch.object(ops, "fetch_json", side_effect=fetch):
+            rows, log = ops.review_for_product_with_retries(
+                Path("."), "https://www.flipkart.com/x/product-reviews/y?pid=A", 2, 5, 20, 67, 2, "A")
+        self.assertEqual([r["id"] for r in rows], [str(i) for i in range(20)])
+        self.assertEqual(rows[-1]["page"], 3)
+        self.assertTrue(log)
+        self.assertEqual(ops.format_detailed_review_content([
+            {"id":"1", "text":"Good"}, {"id":"1", "text":"Good", "duplicate": True},
+            {"id":"2", "text":"Good"}]), "review1 - Good ||| review2 - Good")
+
     def test_fallback_legacy(self):
         rows = review_rows_from_response({"x": {"rating": 3, "reviewText": "ok", "author": "A"}})
         self.assertEqual(rows[0]["text"], "ok")
