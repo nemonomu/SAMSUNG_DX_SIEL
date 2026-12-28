@@ -1262,6 +1262,8 @@ def product_detail_values(response: dict[str, Any], product: str) -> dict[str, s
 
 def delivery_availability_value(response: dict[str, Any]) -> str | None:
     def has_delivery_date(value: str) -> bool:
+        if re.fullmatch(r"(?:Today|Tomorrow)(?:,?\s+\d{1,2}(?::\d{2})?\s*[AP]M)?", value.strip(), re.I):
+            return True
         return bool(re.search(
             r"(\b\d{1,2}\s+[A-Za-z]{3,9},\s*(mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
             r"|\b(mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday),\s*\d{1,2}\s+[A-Za-z]{3,9}\b)",
@@ -1287,24 +1289,35 @@ def delivery_availability_value(response: dict[str, Any]) -> str | None:
         for index, text in enumerate(texts):
             stripped = normalize_text(text)
             lowered = stripped.lower()
+            if lowered.startswith("installation"):
+                break
             if lowered in {"delivery", "delivery by"}:
                 for candidate in texts[index + 1:index + 4]:
+                    if re.match(r"installation\b", candidate, re.I):
+                        break
                     delivery = normalize_delivery(candidate)
                     if delivery:
                         return delivery
-            delivery = normalize_delivery(stripped)
-            if delivery:
-                return delivery
+            if not re.match(r"^(?:by\s+)?(?:Today|Tomorrow)\b", stripped, re.I):
+                delivery = normalize_delivery(stripped)
+                if delivery:
+                    return delivery
         return None
 
     delivery_view_types = {"pp_delivery_widget_v2", "default_fk_pp_delivery_widget"}
     slots = (response.get("RESPONSE") or {}).get("slots") or []
-    widget_texts: list[str] = []
+    unavailable = None
     for slot in slots:
         widget = slot.get("widget") or {}
         if widget.get("viewType") in delivery_view_types:
-            widget_texts.extend(json_texts(slot))
-    return find_delivery(widget_texts)
+            texts = json_texts(slot)
+            delivery = find_delivery(texts)
+            if delivery:
+                return delivery
+            for text in texts:
+                if re.match(r"^(?:not deliverable|delivery (?:is )?(?:not available|unavailable))\b", text, re.I):
+                    unavailable = text
+    return unavailable
 
 
 SIMILAR_PRODUCT_VIEW_TYPES = {
