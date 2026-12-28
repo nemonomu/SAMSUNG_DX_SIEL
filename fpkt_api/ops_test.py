@@ -801,7 +801,11 @@ def rupee_amounts_from_text(value: Any, allow_plain: bool = False) -> list[int]:
         r"(?:\u20b9|Rs\.?|INR)\s*([0-9][0-9,]*(?:\.\d+)?)",
     ]
     if allow_plain:
-        patterns.append(r"\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.\d+)?)\b")
+        # Match the full Indian or western amount, never a suffix of 2,39,999.
+        patterns.append(
+            r"(?<![0-9],)\b([0-9]{1,3}(?:(?:,[0-9]{2})+,[0-9]{3}|(?:,[0-9]{3})+)"
+            r"(?:\.\d+)?)\b(?!,[0-9])"
+        )
     amounts: list[int] = []
     for pattern in patterns:
         for match in re.finditer(pattern, text, re.I):
