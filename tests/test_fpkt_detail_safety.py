@@ -41,7 +41,10 @@ class DetailSafetyTests(unittest.TestCase):
                     self.send_header('Location', '/dest')
                 self.end_headers()
 
-            do_POST = do_GET
+            def do_POST(self):
+                # Drain the request before closing so Windows sends the redirect, not a reset.
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.do_GET()
 
             def log_message(self, *args):
                 pass
@@ -207,8 +210,9 @@ class DetailSafetyTests(unittest.TestCase):
             return {'value': {'label_0': {'value': {'text': label}},
                               'label_1': {'value': {'text': value}},
                               'foreign': {'prependingText': 'OTHER PRODUCT'}}}
-        rows = [spec('Display Size', '108 cm (43 inch)'), spec('Launch Year', '2026'),
-                spec('Model Name', 'UA43UE84AHULXL'), spec('Other Product', 'OTHER')]
+        rows = [spec('Display Size', ['108 cm (43 inch)']), spec('Launch Year', ['2026']),
+                spec('Model Name', ['UA43UE84AHULXL']), spec('Other Product', 'OTHER'),
+                spec('Power Consumption', ['55 W,', '0.5 W (Standby)'])]
         group = {'value': {'rpd_grid_0': {'value': {'gridData_0': {'value': rows}}}}}
         layout = {'value': {'gridData_0': {'value': [group]}}}
         showcase = {'value': {'rpd_specifications_grid_layout_1': layout}}
@@ -223,7 +227,55 @@ class DetailSafetyTests(unittest.TestCase):
         self.assertEqual(detail['screen_size'], '108 cm (43 inch)')
         self.assertEqual(detail['model_year'], '2026')
         self.assertEqual(detail['sku'], 'UA43UE84AHULXL')
+        self.assertEqual(detail['estimated_annual_electricity_use'], '55 W, 0.5 W (Standby)')
+        rows[:] = [spec('Model Name', '32FSN'), spec('Launch Year', []),
+                   spec('Power Consumption', ['55 W', {'text': 'OTHER'}])]
+        with patch.object(ops, 'detail_api_response', return_value=response('TARGET', [slot])):
+            detail, _ = ops.detail_from_api_with_retries(
+                Path('.'), 'https://www.flipkart.com/item?pid=TARGET', 'tv', 0, 'TARGET')
+        self.assertEqual(detail['sku'], '32FSN')
+        self.assertIsNone(detail['model_year'])
+        self.assertIsNone(detail['estimated_annual_electricity_use'])
         self.assertIsNone(detail['retailer_sku_name'])
+
+    def test_delivery_callout_and_unavailable_message(self):
+        message = 'Not deliverable at your location'
+        data = {'default_fk_pp_delivery_widget_delivery_not_delivery_0': {
+            'value': {'label_0': {'value': {'text': message}}}}}
+        widget = {'type': 'ATLAS_WIDGET', 'widgetName': 'ATLAS_DELIVERY',
+                  'viewType': 'default_fk_pp_delivery_widget', 'tracking': {'productId': 'TARGET'},
+                  'data': {'dlsData': data}}
+
+        def read():
+            with patch.object(ops, 'detail_api_response', return_value=response('TARGET', [{'widget': widget}])):
+                detail, _ = ops.detail_from_api_with_retries(
+                    Path('.'), 'https://www.flipkart.com/item?pid=TARGET', 'tv', 0, 'TARGET')
+            return detail['delivery_availability']
+
+        self.assertEqual(read(), message)
+        callout = {'label_2': {'value': {'text': 'Delivery'}},
+                   'label_7': {'value': {'text': 'by 31 Dec, Thu'}}}
+        data['default_fk_pp_delivery_widget_delivery_callout_new_0'] = {'value': callout}
+        self.assertIsNone(read())
+        callout['timerData_1'] = {'value': {'endTime': 1798440184775}}
+        self.assertEqual(read(), 'Delivery by 31 Dec, Thu')
+        callout['label_7']['value']['text'] = 'Today, 11 PM'
+        self.assertEqual(read(), 'Delivery by Today, 11 PM')
+        widget['tracking']['productId'] = 'OTHER'
+        with self.assertRaises(UnsafeDetailError):
+            read()
+
+    def test_multimedia_rating_keeps_only_exact_counts(self):
+        for count, expected in [('| 123', 123), ('| 18.9K+', None)]:
+            rating = {'ratingData_0': {'value': {'rating': 4.5, 'reviewText': count}}}
+            slot = {'widget': {'type': 'ATLAS_WIDGET', 'tracking': {'productId': 'TARGET'},
+                               'widgetName': 'ATLAS_MULTIMEDIA_INLINE_SLIDER_WITHOUT_SPOTLIGHT',
+                               'data': {'dlsData': {'default_fk_pp_multimedia_rating_2': {'value': rating}}}}}
+            with patch.object(ops, 'detail_api_response', return_value=response('TARGET', [slot])):
+                detail, _ = ops.detail_from_api_with_retries(
+                    Path('.'), 'https://www.flipkart.com/item?pid=TARGET', 'tv', 0, 'TARGET')
+            self.assertEqual(detail['star_rating'], 4.5)
+            self.assertEqual(detail['count_of_star_ratings'], expected)
 
     def test_delivery_field_ignores_ambiguous_location(self):
         def payload(not_deliverable):

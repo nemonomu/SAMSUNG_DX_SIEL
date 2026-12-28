@@ -70,7 +70,9 @@ def verify_html_product(ld, expected_pid):
 _DETAIL_WIDGETS = {
     'ATLAS_PRODUCT_TITLE', 'ATLAS_RATING_INLINE_SLIDER_WITHOUT_SPOTLIGHT',
     'ATLAS_PRODUCT_PRICING_SUMMARY_WITH_EMI', 'ATLAS_RICH_PRODUCT_DETAILS_VERTICAL_LIST',
-    'ATLAS_DELIVERY_V2', 'ATLAS_PRODUCT_HIGHLIGHTS',
+    'ATLAS_DELIVERY', 'ATLAS_DELIVERY_V2', 'ATLAS_PRODUCT_HIGHLIGHTS',
+    'ATLAS_MULTIMEDIA_INLINE_SLIDER_WITHOUT_SPOTLIGHT',
+    'ATLAS_MULTIMEDIA_INLINE_SLIDER_WITH_THREE_D',
     'ATLAS_RICH_PRODUCT_DETAILS_SQUARED_HORIZONTAL_LIST',
 }
 _REVIEW_WIDGETS = {'ATLAS_ASPECT_REVIEWS'}
@@ -95,7 +97,11 @@ def _project_detail(widget):
     if name == 'ATLAS_PRODUCT_TITLE':
         value = _scalar(_path(data, 'customEllipsisData_0', 'value', 'prependingText'))
         fields = {'customEllipsisData_0': {'value': {'prependingText': value}}} if isinstance(value, str) else {}
-    elif name == 'ATLAS_RATING_INLINE_SLIDER_WITHOUT_SPOTLIGHT':
+    elif name in ('ATLAS_RATING_INLINE_SLIDER_WITHOUT_SPOTLIGHT',
+                  'ATLAS_MULTIMEDIA_INLINE_SLIDER_WITHOUT_SPOTLIGHT',
+                  'ATLAS_MULTIMEDIA_INLINE_SLIDER_WITH_THREE_D'):
+        if name != 'ATLAS_RATING_INLINE_SLIDER_WITHOUT_SPOTLIGHT':
+            data = _path(data, 'default_fk_pp_multimedia_rating_2', 'value')
         value = _path(data, 'ratingData_0', 'value')
         fields = {'ratingData_0': {'value': {
             'rating': _scalar(_path(value, 'rating')),
@@ -135,20 +141,32 @@ def _project_detail(widget):
                 projected = {'label_0': {'value': {'text': label}}}
                 for key in ('label_1', 'label_2'):
                     value = _path(item, key, 'value', 'text')
+                    if isinstance(value, list) and all(isinstance(part, str) for part in value):
+                        value = ' '.join(part.strip() for part in value if part.strip()) or None
                     if isinstance(value, str):
                         projected[key] = {'value': {'text': value}}
                 if len(projected) > 1:
                     specs.append(projected)
         fields = {'verified_specifications': specs}
-    elif name == 'ATLAS_DELIVERY_V2':
-        # A response may include both deliverable and not-deliverable variants.
-        # Do not guess which one is active when they conflict.
+    elif name in ('ATLAS_DELIVERY', 'ATLAS_DELIVERY_V2'):
         not_deliverable = _path(data, 'default_fk_pp_delivery_widget_delivery_not_delivery_0',
                                 'value', 'label_0', 'value', 'text')
-        callout = _path(data, 'pp_delivery_widget_delivery_callout_v2_0', 'value')
-        label = _path(callout, 'label_0', 'value', 'text')
-        date = _path(callout, 'label_8', 'value', 'text')
-        if (not not_deliverable and isinstance(label, str) and isinstance(date, str)
+        if name == 'ATLAS_DELIVERY':
+            callout = _path(data, 'default_fk_pp_delivery_widget_delivery_callout_new_0', 'value')
+            label = _path(callout, 'label_2', 'value', 'text')
+            date = _path(callout, 'label_7', 'value', 'text')
+            # This layout ships the static unavailable message alongside the timed offer.
+            timed_offer = _path(callout, 'timerData_1', 'value', 'endTime')
+        else:
+            callout = _path(data, 'pp_delivery_widget_delivery_callout_v2_0', 'value')
+            label = _path(callout, 'label_0', 'value', 'text')
+            date = _path(callout, 'label_8', 'value', 'text')
+            timed_offer = None
+        if (isinstance(not_deliverable, str) and not_deliverable.strip()
+                and (date is None or (isinstance(date, str) and not date.strip()))):
+            fields = {'verified_delivery': {'label_0': {'value': {'text': not_deliverable}}}}
+        elif ((not not_deliverable or (type(timed_offer) is int and timed_offer > 0))
+                and isinstance(label, str) and isinstance(date, str)
                 and label.strip().lower() in ('delivery', 'delivery by')):
             fields = {'verified_delivery': {'label_0': {'value': {'text': label}},
                                              'label_8': {'value': {'text': date}}}}
