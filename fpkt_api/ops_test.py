@@ -1486,6 +1486,8 @@ def detail_from_api_with_retries(
                 product_url,
                 product,
             )
+            if product.lower() == 'tv' and not detail.get('delivery_availability'):
+                safe_print(f"[delivery] pid={verified_pid} result=no_valid_delivery")
             detail['retailer_sku_name_similar'] = similar_product_names(response)
             detail['_identity_verified_pid'] = verified_pid
             if attempt > 0:
@@ -1871,6 +1873,10 @@ def validate_schema_outputs(
         f"delivery_availability={sum(bool(row.get('delivery_availability')) for row in retail_rows)} "
         f"trade_in={sum(bool(row.get('trade_in')) for row in retail_rows) if product == 'hhp' else 'n/a'}",
     ]
+    if product == 'tv' and len(retail_rows) >= 10:
+        missing = sum(not row.get('delivery_availability') for row in retail_rows)
+        if missing * 10 >= len(retail_rows) * 9:
+            summary.append(f"[delivery_warning] missing={missing}/{len(retail_rows)}")
     return issues, summary
 
 

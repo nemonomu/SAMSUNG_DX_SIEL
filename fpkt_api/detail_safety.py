@@ -155,7 +155,6 @@ def _project_detail(widget):
             callout = _path(data, 'default_fk_pp_delivery_widget_delivery_callout_new_0', 'value')
             label = _path(callout, 'label_2', 'value', 'text')
             date = _path(callout, 'label_7', 'value', 'text')
-            # This layout ships the static unavailable message alongside the timed offer.
             timed_offer = _path(callout, 'timerData_1', 'value', 'endTime')
         else:
             callout = _path(data, 'pp_delivery_widget_delivery_callout_v2_0', 'value')
@@ -165,13 +164,20 @@ def _project_detail(widget):
         if (isinstance(not_deliverable, str) and not_deliverable.strip()
                 and (date is None or (isinstance(date, str) and not date.strip()))):
             fields = {'verified_delivery': {'label_0': {'value': {'text': not_deliverable}}}}
-        elif ((not not_deliverable or (type(timed_offer) is int and timed_offer > 0))
+            decision = 'unavailable'
+        # This layout includes the default message even for offers without a countdown.
+        elif ((not not_deliverable or (name == 'ATLAS_DELIVERY'
+                                       and not_deliverable == 'Not deliverable at your location'))
                 and isinstance(label, str) and isinstance(date, str)
                 and label.strip().lower() in ('delivery', 'delivery by')):
             fields = {'verified_delivery': {'label_0': {'value': {'text': label}},
                                              'label_8': {'value': {'text': date}}}}
+            decision = 'date_candidate'
         else:
             fields = {}
+            decision = 'conflicting_message' if not_deliverable else 'missing_or_invalid_callout'
+        print(f"[delivery] pid={widget['tracking']['productId']!a} widget={name} "
+              f"date={date!a} timer={timed_offer is not None} decision={decision}")
     else:
         fields = {}
     return {'dlsData': fields}

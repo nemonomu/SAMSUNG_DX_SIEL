@@ -256,7 +256,11 @@ class DetailSafetyTests(unittest.TestCase):
         callout = {'label_2': {'value': {'text': 'Delivery'}},
                    'label_7': {'value': {'text': 'by 31 Dec, Thu'}}}
         data['default_fk_pp_delivery_widget_delivery_callout_new_0'] = {'value': callout}
-        self.assertIsNone(read())
+        for date, expected in [('by 3 Jan, Sun', 'Delivery by 3 Jan, Sun'),
+                               ('Tomorrow', 'Delivery by Tomorrow'), ('Installation', None)]:
+            callout['label_7']['value']['text'] = date
+            self.assertEqual(read(), expected)
+        callout['label_7']['value']['text'] = 'by 31 Dec, Thu'
         callout['timerData_1'] = {'value': {'endTime': 1798440184775}}
         self.assertEqual(read(), 'Delivery by 31 Dec, Thu')
         callout['label_7']['value']['text'] = 'Today, 11 PM'
@@ -264,6 +268,15 @@ class DetailSafetyTests(unittest.TestCase):
         widget['tracking']['productId'] = 'OTHER'
         with self.assertRaises(UnsafeDetailError):
             read()
+
+    def test_delivery_warning_is_nonblocking(self):
+        rows = [{'item': str(i)} for i in range(10)]
+        rows[0]['delivery_availability'] = 'Not deliverable at your location'
+        issues, summary = ops.validate_tv_outputs(rows, [], 20)
+        self.assertTrue(any('[delivery_warning]' in line for line in summary))
+        self.assertFalse(any(issue['check'] == 'delivery_warning' for issue in issues))
+        rows[1]['delivery_availability'] = 'Delivery by Tomorrow'
+        self.assertFalse(any('[delivery_warning]' in line for line in ops.validate_tv_outputs(rows, [], 20)[1]))
 
     def test_multimedia_rating_keeps_only_exact_counts(self):
         for count, expected in [('| 123', 123), ('| 18.9K+', None)]:
