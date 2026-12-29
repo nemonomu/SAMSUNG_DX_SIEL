@@ -290,23 +290,37 @@ class DetailSafetyTests(unittest.TestCase):
             self.assertEqual(detail['star_rating'], 4.5)
             self.assertEqual(detail['count_of_star_ratings'], expected)
 
-    def test_delivery_field_ignores_ambiguous_location(self):
-        def payload(not_deliverable):
-            fields = {'pp_delivery_widget_delivery_callout_v2_0': {'value': {
-                'label_0': {'value': {'text': 'Delivery by'}},
-                'label_8': {'value': {'text': 'Sunday, 27 Dec'}}}}}
-            if not_deliverable:
-                fields['default_fk_pp_delivery_widget_delivery_not_delivery_0'] = {
-                    'value': {'label_0': {'value': {'text': 'Not deliverable at your location'}}}}
-            return response('TARGET', [{'widget': {
-                'type': 'ATLAS_WIDGET', 'widgetName': 'ATLAS_DELIVERY_V2',
-                'viewType': 'pp_delivery_widget_v2', 'tracking': {'productId': 'TARGET'},
-                'data': {'dlsData': fields}}}])
-        for ambiguous, expected in ((False, 'Delivery by Sunday, 27 Dec'), (True, None)):
-            with patch.object(ops, 'detail_api_response', return_value=payload(ambiguous)):
-                detail, _ = ops.detail_from_api_with_retries(
-                    Path('.'), 'https://www.flipkart.com/item?pid=TARGET', 'tv', 0, 'TARGET')
-            self.assertEqual(detail['delivery_availability'], expected)
+    def test_delivery_uses_only_the_target_callout_across_appliances(self):
+        message = 'Not deliverable at your location'
+        for product in ('tv', 'ref', 'ldy'):
+            for date, unavailable, expected in (
+                ('Friday, 1 Jan', True, 'Delivery by Friday, 1 Jan'),
+                ('Friday, 1 Jan', False, 'Delivery by Friday, 1 Jan'),
+                ('Today', True, 'Delivery by Today'),
+                ('Tomorrow, 11 PM', True, 'Delivery by Tomorrow, 11 PM'),
+                (None, True, message), ('  ', True, message),
+                (None, False, None), ('Installation by Monday, 4 Jan', False, None),
+            ):
+                with self.subTest(product=product, date=date, unavailable=unavailable):
+                    callout = {'label_0': {'value': {'text': 'Delivery by'}}}
+                    fields = {
+                        'pp_delivery_widget_installation_callout_v2_0': {'value': {
+                            'label_6': {'value': {'text': 'By Monday, 4 Jan'}}}},
+                        'pp_delivery_widget_delivery_callout_v2_0': {'value': callout},
+                    }
+                    if date is not None:
+                        callout['label_8'] = {'value': {'text': date}}
+                    if unavailable:
+                        fields['default_fk_pp_delivery_widget_delivery_not_delivery_0'] = {
+                            'value': {'label_0': {'value': {'text': message}}}}
+                    slot = {'widget': {
+                        'type': 'ATLAS_WIDGET', 'widgetName': 'ATLAS_DELIVERY_V2',
+                        'viewType': 'pp_delivery_widget_v2', 'tracking': {'productId': 'TARGET'},
+                        'data': {'dlsData': fields}}}
+                    with patch.object(ops, 'detail_api_response', return_value=response('TARGET', [slot])):
+                        detail, _ = ops.detail_from_api_with_retries(
+                            Path('.'), 'https://www.flipkart.com/item?pid=TARGET', product, 0, 'TARGET')
+                    self.assertEqual(detail['delivery_availability'], expected)
 
     def test_review_slot_requires_matching_tracker_and_skips_foreign_review(self):
         def slot(tracker, data):

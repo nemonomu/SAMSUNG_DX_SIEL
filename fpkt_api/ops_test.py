@@ -57,7 +57,7 @@ from collection_receipt import collection_attempt
 from siel_batch import next_batch_id
 import siel_log
 from fpkt_merge import listing_lid, listing_pid, listing_value, present, verified_detail
-from detail_safety import (UnsafeDetailError, fetch_json_no_redirect,
+from detail_safety import (UnsafeDetailError, delivery_fields, fetch_json_no_redirect,
                            request_without_redirect, target_detail_response,
                            verify_api_product, verify_html_product, target_review_response)
 
@@ -1278,7 +1278,7 @@ def product_detail_values(response: dict[str, Any], product: str) -> dict[str, s
     return {}
 
 
-def delivery_availability_value(response: dict[str, Any]) -> str | None:
+def delivery_availability_value(response: dict[str, Any], product: str = "tv") -> str | None:
     def has_delivery_date(value: str) -> bool:
         if re.fullmatch(r"(?:Today|Tomorrow)(?:,?\s+\d{1,2}(?::\d{2})?\s*[AP]M)?", value.strip(), re.I):
             return True
@@ -1323,17 +1323,35 @@ def delivery_availability_value(response: dict[str, Any]) -> str | None:
         return None
 
     delivery_view_types = {"pp_delivery_widget_v2", "default_fk_pp_delivery_widget"}
+    unavailable_pattern = re.compile(r"^(?:not deliverable|delivery (?:is )?(?:not available|unavailable))\b", re.I)
     slots = (response.get("RESPONSE") or {}).get("slots") or []
     unavailable = None
     for slot in slots:
         widget = slot.get("widget") or {}
         if widget.get("viewType") in delivery_view_types:
+            if (product.lower() in {"tv", "ref", "ldy"}
+                    and widget.get("widgetName") in {"ATLAS_DELIVERY", "ATLAS_DELIVERY_V2"}):
+                # TV has already been projected. Keep the original REF/LDY data
+                # intact for the other fields parsed from the same response.
+                data = (widget.get("data") or {}).get("dlsData") or {}
+                fields = data.get("verified_delivery") if product.lower() == "tv" else None
+                if fields is None:
+                    fields = delivery_fields(widget)
+                date = fields.get("date")
+                if date and not re.search(r"\b(?:installation|demo)\b", date, re.I):
+                    delivery = normalize_delivery(date)
+                    if delivery:
+                        return delivery
+                message = fields.get("unavailable")
+                if message and unavailable_pattern.match(message):
+                    unavailable = message
+                continue
             texts = json_texts(slot)
             delivery = find_delivery(texts)
             if delivery:
                 return delivery
             for text in texts:
-                if re.match(r"^(?:not deliverable|delivery (?:is )?(?:not available|unavailable))\b", text, re.I):
+                if unavailable_pattern.match(text):
                     unavailable = text
     return unavailable
 
@@ -1453,7 +1471,7 @@ def detail_from_api_response(response: dict[str, Any], source_url: str, product:
         "count_of_star_ratings": rating_count,
         "count_of_reviews": review_count,
         "sku": product_sku_value(response, product),
-        "delivery_availability": delivery_availability_value(response),
+        "delivery_availability": delivery_availability_value(response, product),
         "retailer_sku_name_similar": similar_product_names(response),
         "review_url": fallback_review_url(source_url),
         "jsonld_review_count": None,
