@@ -30,6 +30,7 @@ import psycopg2.extras
 import config
 import siel_item_mst
 import siel_log
+from fpkt_popularity import listing_popularity
 from amzn.quantity import LISTING_QUANTITY_PRODUCTS, quantity_text as amazon_available_quantity
 from amzn.tv_discount import BLACK_FRIDAY_DEAL, BLACK_FRIDAY_FIELDS
 
@@ -531,6 +532,9 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
                 (listing_discount or detail_discount)
             )
 
+        popularity = primary.get('sku_popularity')
+        if account == 'Flipkart':
+            popularity = listing_popularity(primary, b)
         available_quantity = primary.get('available_quantity_for_purchase')
         if (account or '').lower() == 'amazon' and prod.lower() in LISTING_QUANTITY_PRODUCTS:
             # Same primary listing as page_type: main first, otherwise BSR.
@@ -583,8 +587,7 @@ def merge(listing: dict, detail: dict, max_n: int = 10,
             # 배송/재고
             'delivery_availability':           d.get('delivery_availability') or primary.get('delivery_availability'),
             'available_quantity_for_purchase': available_quantity,
-            # 마케팅 — sku_popularity main NULL 시 detail fallback (Flipkart anti-bot 시 main 100% NULL 대응)
-            'sku_popularity': primary.get('sku_popularity') or d.get('sku_popularity'),
+            'sku_popularity': popularity or d.get('sku_popularity'),
             'sku_status':     primary.get('sku_status'),
             # 순위 — main + bsr 둘 다 보존 (같은 SKU 가 양쪽에 있으면 함께 set)
             'main_rank': (main_rank_by_key.get(key) if (renumber_ranks and not preserve_rank and m)

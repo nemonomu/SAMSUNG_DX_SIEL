@@ -50,6 +50,30 @@ def test_column_evidence_preserves_only_the_selected_listing_card():
             assert path.read_bytes() == before
 
 
+def test_flipkart_popularity_falls_back_to_the_same_product_in_bsr():
+    url = "https://www.flipkart.com/sample/p/itm?pid=TEST123"
+    batch = "f_20261230_014013"
+    at = "2026-12-30 01:40:33"
+    main = {"product_url": url, "product_id": "TEST123", "main_rank": 3}
+    bsr = {"product_url": url, "product_id": "TEST123", "bsr_rank": 1, "sku_popularity": "Trending"}
+    writer = load_insert_module()
+
+    for main_value, expected in ((None, "Trending"), (" ", "Trending"), ("Bestseller", "Bestseller")):
+        retail, listing, source = build_schema_outputs(
+            "ref", [{**main, "sku_popularity": main_value}], [bsr], [], [], at, batch
+        )
+        joined = {"TEST123": {row["stage"]: row for row in source}}
+        assert retail[0]["sku_popularity"] == listing[0]["sku_popularity"] == expected
+        assert writer.merge(joined, {}, max_n=0)[0]["sku_popularity"] == expected
+        assert writer.merge(joined, {}, max_n=0, listing_only=True)[0]["sku_popularity"] == expected
+        assert retail[0]["main_rank"] == 3
+        assert retail[0]["bsr_rank"] == 1
+
+    inconsistent_bsr = {**bsr, "product_id": "OTHER"}
+    retail, _, _ = build_schema_outputs("ref", [main], [inconsistent_bsr], [], [], at, batch)
+    assert retail[0]["sku_popularity"] is None
+
+
 def load_insert_module():
     """DB/config 실제 모듈을 열지 않고 merge 로직만 불러온다."""
     psycopg2 = types.ModuleType("psycopg2")

@@ -54,6 +54,7 @@ from phase_probe import (
     split_curl_commands,
 )
 from collection_receipt import collection_attempt
+from fpkt_popularity import listing_popularity, sku_popularity_from_url
 from siel_batch import next_batch_id
 import siel_log
 
@@ -227,16 +228,6 @@ def normalized_price_fields(final: Any, original: Any) -> dict[str, str | None]:
         "original_sku_price": original_text,
         "savings": computed_savings_text(final_text, original_text),
     }
-
-
-def sku_popularity_from_url(url: Any) -> str | None:
-    url = str(url or "")
-    labels = []
-    if "spotlightTagId=default_BestsellerId" in url:
-        labels.append("Bestseller")
-    if "spotlightTagId=default_TrendingId" in url:
-        labels.append("Trending")
-    return ", ".join(labels) if labels else None
 
 
 def now_crawl() -> datetime:
@@ -1933,6 +1924,7 @@ def build_schema_outputs(
         main = main_by_key.get(key)
         bsr = bsr_by_key.get(key)
         primary = main or bsr or {}
+        popularity = listing_popularity(primary, bsr)
         detail = detail_by_key.get(key, {})
         detailed_reviews = format_detailed_review_content(reviews_by_key.get(key, []))
         final_price_value = primary.get("final_price") or detail.get("final_sku_price")
@@ -1978,8 +1970,7 @@ def build_schema_outputs(
             "discount_type": text_or_none(primary.get("discount_type")),
             "delivery_availability": text_or_none(detail.get("delivery_availability")),
             "available_quantity_for_purchase": primary.get("available_quantity_for_purchase"),
-            "sku_popularity": primary.get("sku_popularity") or detail.get("sku_popularity")
-            or sku_popularity_from_url(primary.get("product_url")),
+            "sku_popularity": popularity or detail.get("sku_popularity"),
             "sku_status": primary.get("sku_status"),
             "main_rank": to_int(main.get("main_rank") if main else None),
             "bsr_rank": to_int(bsr.get("bsr_rank") if bsr else None),
@@ -2009,7 +2000,7 @@ def build_schema_outputs(
             "savings": listing_price_fields["savings"],
             "discount_type": text_or_none(primary.get("discount_type")),
             "available_quantity_for_purchase": primary.get("available_quantity_for_purchase"),
-            "sku_popularity": primary.get("sku_popularity") or sku_popularity_from_url(primary.get("product_url")),
+            "sku_popularity": popularity,
             "sku_status": primary.get("sku_status"),
             "main_rank": retail["main_rank"],
             "bsr_rank": retail["bsr_rank"],
